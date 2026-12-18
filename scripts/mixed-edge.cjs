@@ -1,0 +1,261 @@
+// Synthetic pages only. Execute the actual form handlers up to the submit boundary.
+const { chromium } = require('playwright-core')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const vm = require('node:vm')
+const source = fs.readFileSync(require.resolve('../src/item'), 'utf8')
+function section(start,end) {
+  const a = source.indexOf(start), b = source.indexOf(end,a)
+  assert.ok(a>=0 && b>a)
+  return source.slice(a,b)
+}
+const handlers = section("  const mixed = require", "  if (!scored && areaMode") +
+  section("  const frameOffset =", "  out('SUBMITTING');")
+
+async function run() {
+  const browser = await chromium.launch({channel:'msedge',headless:true})
+  try {
+    const page = await browser.newPage({offline:true})
+    await page.setContent('<iframe></iframe>')
+    const frame = 'const d=document.querySelector("iframe").contentDocument;'
+    async function exercise({ resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
+      await page.evaluate(pure=>{
+        const d=document.querySelector('iframe').contentDocument
+        d.body.innerHTML=(pure?'':'<et-blank><span class="blank"><input></span><span class="key">sample</span></et-blank>')+
+          '<div>Short prompt<textarea class="blank">OK</textarea></div>'+
+          '<div>Another long prompt<textarea class="blank"></textarea></div><button>Submit</button>'
+        window.edits=0
+        d.addEventListener('input',()=>window.edits++)
+      },pure)
+      if(reference)await page.evaluate(value=>{
+        const d=document.querySelector('iframe').contentDocument
+        const key=d.createElement('span')
+        key.className='key'
+        key.textContent=value
+        d.querySelectorAll('textarea')[1].parentNode.appendChild(key)
+      },reference)
+      if(short)await page.evaluate(()=>{
+        const d=document.querySelector('iframe').contentDocument
+        d.body.insertAdjacentHTML('afterbegin','<p>First question?</p><p>Second question?</p>')
+        d.querySelectorAll('textarea')[1].parentNode.firstChild.nodeValue='Q2'
+      })
+      let pending=[], lookups=0, cleared=false
+      const js=expr=>page.evaluate(expr)
+      const context={
+        FRAME:frame,mode,js,opts:{resolveAI},resub:false,info:{areas:2,eb:pure?0:1,bl:pure?0:1,acc:locked?100:null,hasSubmit:!locked},
+        nameStr:'fixture',unit:1,section:'sample',sco:'fixture',natural:true,cfg:{},dry:false,
+        out(){},shot:async()=>{},backToCat:async()=>{},verifySuccess:async status=>({status}),
+        require:key=>{ assert.ok(['./mixed-forms','./blank-input'].includes(key));return require('../src/'+key.slice(2)) },
+        fs:{existsSync:()=>false,writeFileSync:(_,data)=>{pending=JSON.parse(data)}}, dataFile:()=>null,
+        answerBank:{lookup:q=>{lookups++;assert.equal(q.idx,2);return missing?null:{match,answer:'stored'}},
+          deriveAnswer:key=>{assert.equal(key,reference);return key||null}},
+        randDwell:()=>2,
+        sleep:async ms=>{
+          if (!cleared && ((redraw && ms===800) || (late && ms===2000))) {
+            cleared=true
+            await page.evaluate(()=>{document.querySelector('iframe').contentDocument.querySelectorAll('textarea')[1].value=''})
+          }
+        }
+      }
+      const result=await vm.runInNewContext('(async()=>{'+handlers+'return {status:"ready"}})()',context)
+      const values=await js('(()=>{'+frame+'return [...d.querySelectorAll("textarea")].map(t=>t.value)})()')
+      assert.equal(values[0],'OK')
+      return {status:result.status,pending,lookups,values,edits:await page.evaluate(()=>window.edits)}
+    }
+    const skip=await exercise({mode:'objective'})
+    assert.equal(skip.status,'subjective_skip')
+    assert.equal(skip.lookups+skip.edits,0)
+    const absent=await exercise({missing:true})
+    assert.equal(absent.status,'need_answer')
+    assert.equal(absent.edits,0)
+    assert.deepEqual(absent.pending.map(p=>p.idx),[2])
+    let requests=0
+    const resolveAI=async prompt=>{requests++;assert.equal(prompt,'Another long prompt');return 'candidate'}
+    for(const scenario of [{missing:true},{match:'conflict'},{match:'fuzzy'}]){
+      const solved=await exercise({...scenario,resolveAI})
+      assert.equal(solved.status,'ready')
+      assert.deepEqual(solved.values,['OK','candidate'])
+    }
+    assert.equal((await exercise({match:'exact',resolveAI})).values[1],'stored')
+    assert.equal(requests,3)
+    assert.equal((await exercise({match:'exact',reference:'different',resolveAI})).values[1],'candidate')
+    assert.equal((await exercise({match:'exact',reference:'stored',resolveAI})).values[1],'stored')
+    assert.equal(requests,4)
+    assert.equal((await exercise({match:'position',resolveAI:async()=>null})).values[1],'stored')
+    assert.equal((await exercise({pure:true,missing:true,short:true,resolveAI:async q=>{
+      assert.equal(q,'Second question?')
+      return 'short answer'
+    }})).values[1],'short answer')
+    assert.equal((await exercise({missing:true,resolveAI:async()=>null})).status,'need_answer')
+    const locked=await exercise({locked:true})
+    assert.equal(locked.status,'locked')
+    assert.equal(locked.edits+locked.lookups,0)
+    for (const options of [{},{pure:true},{redraw:true}]) {
+      const full=await exercise(options)
+      assert.equal(full.status,'ready')
+      assert.deepEqual(full.values,['OK','stored'])
+      assert.equal(full.lookups,1)
+    }
+    assert.equal((await exercise({late:true})).status,'incomplete')
+    await regression(page)
+    await catalogMarkers(page)
+    console.log('Edge mixed forms: skip, missing, locked, mixed, pure, refill, late clear OK')
+  } finally { await browser.close() }
+}
+run().catch(e=>{console.error(e);process.exitCode=1})
+
+// Exercise frame detection, mixed controls and per-slot mapping, without submission.
+async function regression(page) {
+  const detect=section('  const INFO_EXPR =', "  out('INFO '")
+  const handle=section('  const frameOffset =', '  // ---- 补漏')
+  const run=async (code,extra={})=>vm.runInNewContext('(async()=>{'+code+'})()',{
+    FRAME:'const f=document.querySelector("iframe[name=contentFrame]");const d=f?f.contentDocument:document;',
+    opts:{},out(){},js:s=>page.evaluate(s),sleep:async()=>{},require:k=>require('../src/'+k.slice(2)),
+    shot:async()=>{},backToCat:async()=>{},...extra
+  })
+  await page.setContent('<iframe name="contentFrame"></iframe>')
+  for(const tag of ['et-choice','et-tof','span class="blank"','et-matching','et-select','textarea class="blank"','et-blank']){
+    await page.evaluate(tag=>{
+      const host=document.querySelector('iframe').contentDocument
+      host.body.innerHTML='<iframe></iframe><iframe></iframe>'
+      const inner=host.querySelectorAll('iframe')[1].contentDocument
+      inner.body.innerHTML='<'+tag+' id="target"></'+tag.split(' ')[0]+'>'
+    },tag)
+    const frame=await run(detect+'return FRAME')
+    assert.equal(await page.evaluate('(()=>{'+frame+'return !!d.getElementById("target")})()'),true,tag)
+  }
+  for (const opt of ['','blue']) {
+    await page.setContent('<et-options><li>'+opt+'</li></et-options><et-choice><li class="key" onclick="this.classList.add(\'chosen\')">x</li></et-choice><et-tof><div class="controls"><span class="key" onclick="this.classList.add(\'chosen\')">y</span></div></et-tof>')
+    await run(handle,{info:{ch:1,tof:1}})
+    assert.equal(await page.locator('.chosen').count(),2)
+  }
+  const runLocal=async(...args)=>structuredClone(await run(...args))
+  for(const withBank of [false,true]){
+    await page.setContent((withBank?'<et-options><li>other</li></et-options>':'')+
+      '<et-blank><span class="blank" style="display:block;height:35px"></span><span class="key">late</span></et-blank>')
+    await page.evaluate(()=>{
+      const slot=document.querySelector('.blank')
+      slot.onclick=()=>{slot.innerHTML='<input>'}
+    })
+    const c={cmd:async(method,p)=>{if(p.type==='mouseReleased')await page.mouse.click(p.x,p.y)}}
+    assert.equal(await run(handle+'return "ok"',{info:{},c}),'ok')
+    assert.equal(await page.locator('input').inputValue(),'late')
+  }
+  for(const keys of [['blue','blue'],['red','blue']]){
+    await page.setContent(keys.map((key,i)=>'<et-blank><span class="blank" onclick="openSlot('+i+')"></span><span class="key">'+key+'</span></et-blank>').join('')+'<div class="optionsPicker"></div><style>.blank{display:block;height:40px;width:80px}</style>')
+    await page.evaluate(()=>{
+      window.openSlot=i=>{
+        const panel=document.querySelector('.optionsPicker')
+        panel.innerHTML='<button>blue</button>'+(i?'<button>red</button>':'')
+        panel.onclick=e=>{document.querySelectorAll('.blank')[i].textContent=e.target.textContent;panel.innerHTML=''}
+      }
+    })
+    const c={cmd:async(method,p)=>{
+      if(p.type==='mouseReleased')await page.mouse.click(p.x,p.y)
+      if(p.type==='keyDown')await page.evaluate(()=>document.querySelector('.optionsPicker').replaceChildren())
+    }}
+    const result=await run(handle+'return "ok"',{info:{},c})
+    if(keys[0]==='red')assert.equal(result.status,'map_fail')
+    else assert.deepEqual(await page.locator('.blank').allTextContents(),keys)
+  }
+  const cClick={cmd:async(method,p)=>{if(p.type==='mouseReleased')await page.mouse.click(p.x,p.y)}}
+  await page.setContent(
+    '<et-options><li>blue</li></et-options>'+
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span><span class="key">blue</span></et-blank>'+
+    '<div class="optionsPicker"></div>'
+  )
+  await page.evaluate(()=>{
+    const slot=document.querySelector('.blank'),panel=document.querySelector('.optionsPicker')
+    slot.onclick=()=>{
+      panel.innerHTML='<button>blues</button>'
+      panel.onclick=e=>{slot.textContent=e.target.textContent;panel.innerHTML=''}
+    }
+  })
+  const cBankPick={cmd:async(method,p)=>{
+    if(p.type==='mouseReleased')await page.mouse.click(p.x,p.y)
+    if(p.type==='keyDown'&&p.key==='Escape')await page.evaluate(()=>document.querySelector('.optionsPicker').replaceChildren())
+  }}
+  assert.deepEqual(await runLocal(handle+'return [...written]',{info:{},c:cBankPick}),[[0,'blues']])
+  assert.equal(await page.locator('.blank').textContent(),'blues')
+  await page.setContent(
+    '<et-options><li>late</li></et-options>'+
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span><span class="key">late</span></et-blank>'
+  )
+  await page.evaluate(()=>{
+    const slot=document.querySelector('.blank')
+    slot.onclick=()=>{if(!slot.querySelector('input'))slot.innerHTML='<input>'}
+  })
+  assert.deepEqual(await runLocal(handle+'return [...written]',{info:{},c:cClick}),[[0,'late']])
+  assert.equal(await page.locator('input').inputValue(),'late')
+  await page.setContent(
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span></et-blank>'+
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"><input></span></et-blank>'+
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"><input></span><span class="key">ok</span></et-blank>'
+  )
+  await page.evaluate(()=>{
+    window.keylessClicked=false
+    document.querySelector('.blank').onclick=()=>{window.keylessClicked=true}
+  })
+  assert.deepEqual(await runLocal(handle+'return [...written]',{info:{},c:cClick}),[[2,'ok']])
+  assert.equal(await page.evaluate(()=>window.keylessClicked),false)
+  assert.deepEqual(await page.locator('input').evaluateAll(els=>els.map(e=>e.value)),['','ok'])
+  await page.setContent(
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span><span class="key">late</span></et-blank>'
+  )
+  await page.evaluate(()=>{
+    const slot=document.querySelector('.blank')
+    slot.onclick=()=>{if(!slot.querySelector('input'))slot.innerHTML='<input>'}
+  })
+  const cEsc={cmd:async(method,p)=>{
+    if(p.type==='mouseReleased')await page.mouse.click(p.x,p.y)
+    if(p.type==='keyDown'&&p.key==='Escape')await page.evaluate(()=>document.querySelector('.blank').replaceChildren())
+  }}
+  assert.deepEqual(await runLocal(handle+'return [...written]',{info:{},c:cEsc}),[[0,'late']])
+  assert.equal(await page.locator('input').inputValue(),'late')
+  await page.setContent(
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span><span class="key">first</span></et-blank>'+
+    '<et-blank><span class="blank" style="display:block;height:35px;width:80px"></span><span class="key">second</span></et-blank>'
+  )
+  await page.evaluate(()=>{
+    for(const slot of document.querySelectorAll('.blank')){
+      slot.onclick=()=>{
+        if(slot.querySelector('input'))return
+        const inp=document.createElement('input')
+        inp.value=slot.textContent
+        inp.onblur=()=>{slot.textContent=inp.value}
+        slot.replaceChildren(inp)
+        inp.focus()
+      }
+    }
+  })
+  assert.deepEqual(await runLocal(handle+'return [...written]',{info:{},c:cClick}),[[0,'first'],[1,'second']])
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.blank')].map(b=>b.querySelector('input')?.value??b.textContent)),['first','second'])
+}
+
+async function catalogMarkers(page) {
+  const {iconExpression,checked,classifyIcon}=require('../src/confirmation')
+  const loader=require('../src/catalog-load')
+  const url='https://example.invalid/catalog?cid=1',sco='ITEM-ab'
+  await page.route('**/*',r=>r.request().url()===url ? r.fulfill({contentType:'text/html',
+    body:'<h4 class="panel-title"><a href="#collapse1">Unit 1</a></h4><div id="collapse1" class="show" style="display:none"><li onclick="ITEM-ab"></li></div>'}) : r.abort())
+  await page.goto(url)
+  for(const [markup,state] of [
+    ['<i class="sound"></i><i class="fa-check"></i>','done'],
+    ['<img src="/checked.png"><i class="sound"></i>','done'],
+    ['<img src="/check-circle.svg"><i class="fa-circle-o"></i>','unknown'],
+    ['<span class="icon-checked"></span><span class="icon-unchecked"></span>','unknown'],
+    ['<span class="icon-not-checked"></span>','open'],
+    ['<i class="fa-check"></i><i class="sound"></i>','done'],
+    ['<i class="fa-circle"></i><span hidden><i class="fa-check"></i></span>','open'],
+    ['<span class="fa-check"></span><i class="fa-circle"></i>','unknown'],
+    ['<i class="fa-check"></i><i class="fa-lock"></i>','blocked']
+  ]){
+    await page.evaluate(html=>document.querySelector('li').innerHTML=html,markup)
+    const icon=await page.evaluate(iconExpression(url,sco))
+    const scan=await loader.load({url,c:{js:expr=>page.evaluate(expr)},sleep:async()=>{}})
+    assert.equal(scan.rows[0].icon,icon)
+    assert.equal(classifyIcon(icon),state)
+    assert.equal(checked(icon),state==='done')
+  }
+  console.log('Edge nested frames, mixed questions, repeated and isolated options, catalog markers OK')
+}

@@ -1,0 +1,137 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path')
+const {spawnSync}=require('node:child_process')
+const vault=require('../src/vault')
+function setup(t){
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'al-private-'))
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}))
+  const old=path.join(temp,'旧版 2.2'),dest=path.join(temp,'new')
+  const put=(file,v)=>{
+    const p=path.join(old,file)
+    fs.mkdirSync(path.dirname(p),{recursive:true})
+    fs.writeFileSync(p,JSON.stringify(v))
+  }
+  put('config.json',{courseId:'22',classId:'8',bookVersion:'A',browserPath:'omit',apiKey:'omit',units:[2]})
+  put('data/answers.json',{entries:[{prompt:'Synthetic sample',answer:'unique-sensitive'}]})
+  put('data/done.json',{a:{status:'submitted'}})
+  put('data/status-rows.json',[{unit:2,sco:'a',icon:'fa-check'}])
+  put('profile/Cookies',{secret:'omit'})
+  put('logs/debug.json',{secret:'omit'})
+  const copy=dir=>fs.cpSync(path.join(__dirname,'../src'),path.join(dir,'src'),{recursive:true})
+  copy(dest)
+  const load=f=>require(path.join(dest,'src',f))
+  return {old,dest,put,copy,load,temp}
+}
+test('invalid units, malformed flat rows and directory backup rejected before writes',t=>{
+  const {old,put,load}=setup(t)
+  const m=load('migration')
+  put('config.json',{courseId:'22',units:null})
+  assert.doesNotThrow(()=>m.preview(old))
+  for(const units of ['2',2,true,{},[-1]]){
+    put('config.json',{courseId:'22',units})
+    assert.throws(()=>m.preview(old),/units|单元/)
+  }
+  put('config.json',{courseId:'22',units:[2]})
+  for(const rows of [{},[null],[42]]){
+    put('data/status-rows.json',rows)
+    assert.throws(()=>m.preview(old),e=>!(e instanceof TypeError))
+  }
+  assert.throws(()=>m.preview(old,true),/文件|备份/)
+})
+test('vault round-trip options object and short ciphertext',t=>{
+  const {temp,load}=setup(t),v=load('vault')
+  v.enable()
+  const p=path.join(temp,'sample')
+  v.writeFileSync(p,'测试',{encoding:'utf16le',flag:'wx'})
+  assert.equal(v.readFileSync(p,{encoding:'utf16le',flag:'r'}),'测试')
+  assert.ok(Buffer.isBuffer(v.readFileSync(p,{})))
+  assert.throws(()=>v.open(Buffer.from('AL3E1:')),e=>!(e instanceof RangeError))
+})
+function cli(dir,...args){
+  const p=spawnSync(process.execPath,['src/main.js',...args],{cwd:dir,encoding:'utf8',timeout:30000,windowsHide:true})
+  assert.equal(p.status,0,p.stderr)
+  return p.stdout
+}
+test('migrate, verify confidential files and restore across processes with original account',t=>{
+  const {old,dest,copy,load,temp}=setup(t)
+  const orig=fs.readFileSync(path.join(old,'config.json'))
+  cli(dest,'--migrate',old,'--preview')
+  assert.ok(!fs.existsSync(path.join(dest,'backups')))
+  cli(dest,'--migrate',old)
+  assert.deepEqual(fs.readFileSync(path.join(old,'config.json')),orig)
+  const backup=path.join(dest,'backups',fs.readdirSync(path.join(dest,'backups'))[0])
+  const bank=path.join(dest,'data/answers.json')
+  const config=path.join(dest,'config.json')
+  for(const p of [bank,config,backup,load('config').dataFile('done.json')]){
+    const b=fs.readFileSync(p)
+    assert.equal(b.subarray(0,6).toString(),'AL3E1:')
+    assert.equal(b.includes('unique-sensitive'),false)
+  }
+  const data=JSON.parse(vault.open(fs.readFileSync(backup)))
+  assert.equal(data.entries.length,4)
+  assert.ok(!JSON.stringify(data).includes('omit'))
+  assert.equal(load('catalog').readDone().a.status,'submitted')
+  assert.match(cli(dest,'--bank'),/共 1 条/)
+  const restored=path.join(temp,'restored')
+  copy(restored)
+  cli(restored,'--restore-backup',backup)
+  assert.match(cli(restored,'--bank'),/共 1 条/)
+  assert.throws(()=>load('migration').preview(old),/已有/)
+  const corrupt=fs.readFileSync(backup)
+  corrupt[corrupt.length-1]^=1
+  assert.throws(()=>vault.open(corrupt))
+})
+test('preview rejects changed source, malformed input and linked source directories',t=>{
+  const {old,dest,put,load,temp}=setup(t)
+  const m=load('migration'),plan=m.preview(old)
+  put('data/done.json',{})
+  assert.throws(()=>m.apply(plan),/变化/)
+  put('data/done.json',[])
+  assert.throws(()=>m.preview(old))
+  put('data/done.json',{})
+  fs.symlinkSync(temp,path.join(old,'data/courses'),'junction')
+  assert.throws(()=>m.preview(old),/联接/)
+  assert.ok(!fs.existsSync(path.join(dest,'config.json')))
+})
+test('publish failure rolls back only files created by this migration',t=>{
+  const {old,dest,load}=setup(t),m=load('migration')
+  const nativeRead=fs.readFileSync
+  load('vault').enable()
+  assert.equal(fs.readFileSync,nativeRead)
+  assert.notEqual(load('vault').io.readFileSync,nativeRead)
+  const link=fs.linkSync
+  t.mock.method(fs,'linkSync',(a,b)=>{
+    if(b.endsWith('answers.json'))fs.writeFileSync(b,'concurrent')
+    link(a,b)
+  })
+  assert.throws(()=>m.apply(m.preview(old)),/迁移失败/)
+  assert.equal(fs.readFileSync(path.join(dest,'data/answers.json'),'utf8'),'concurrent')
+  assert.ok(!fs.existsSync(path.join(dest,'config.json')))
+  assert.equal(fs.readdirSync(path.join(dest,'backups')).length,1)
+})
+test('encrypted history supports rotation and scoped checkpoints',t=>{
+  const {load}=setup(t)
+  load('vault').enable()
+  const f=load('config').dataFile('harvest.json'),h=load('harvest-history')
+  h.saveHarvestHistory(f,[{sco:'a',entries:[]}])
+  h.saveHarvestHistory(f,[{sco:'b',entries:[]}])
+  assert.equal(h.readHarvestHistory(f).length,2)
+  assert.equal(h.readHarvestHistory(f+'.bak').length,1)
+  const cp=load('checkpoint')
+  cp.begin({sco:'test',name:'demo'},[1])
+  assert.equal(cp.read().sco,'test')
+  assert.equal(cp.finish('test',cp.read().id),true)
+})
+
+test('failed DPAPI roundtrip cannot create an unreadable file',t=>{
+  const {load,dest}=setup(t)
+  const proc=require('node:child_process')
+  const call=t.mock.method(proc,'execFileSync',()=>Buffer.alloc(32,7).toString('base64'))
+  const v=load('vault')
+  v.enable()
+  const file=path.join(dest,'unrecoverable.json')
+  assert.throws(()=>v.writeFileSync(file,'demo'),/回读校验失败/)
+  assert.equal(call.mock.callCount(),2)
+  assert.ok(!fs.existsSync(file))
+})
