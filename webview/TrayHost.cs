@@ -17,7 +17,7 @@ class TrayHost {
         using (var icon = new NotifyIcon())
         using (var dispatcher = new Control()) {
             dispatcher.CreateControl();
-            icon.Icon = SystemIcons.Application;
+            icon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
             icon.Text = "AutoEnglish Copilot";
             icon.ContextMenuStrip = menu;
             icon.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {

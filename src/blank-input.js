@@ -96,4 +96,26 @@ async function fill({ frame, js, sleep, index, text }) {
   }
   return 'empty'
 }
-module.exports = { normalize, fields, inspect, fill, write }
+// Mark only the requested slot, never include previous responses or answer keys.
+function prompt(frame,index){
+  return expression(frame,`
+    const target=roots[${index}]
+    if(!target)return ''
+    let block=target.parentElement
+    for(let depth=0;block&&block!==d.body&&depth<5;depth++,block=block.parentElement){
+      if(!block.matches('p,li,td,div,section,label'))continue
+      const local=roots.filter(el=>block.contains(el))
+      const copy=block.cloneNode(true)
+      const nodes=[...copy.querySelectorAll('et-blank,span.blank')].filter(el=>
+        !el.parentElement?.closest('et-blank,span.blank')&&!el.closest('.key'))
+      if(nodes.length!==local.length)return ''
+      nodes.forEach((el,i)=>el.replaceWith(local[i]===target?' [TARGET] ':' ___ '))
+      copy.querySelectorAll('.key,script,style,textarea,input,.optionsPicker,et-options,[contenteditable],button,[hidden],.answer').forEach(el=>el.remove())
+      const text=copy.textContent.replace(/\\s+/g,' ').trim()
+      if(!text.includes('[TARGET]')||text.length>1200)return ''
+      if(text.replace(/\\[TARGET\\]|_/g,'').trim().length>=3)return 'Fill [TARGET] only: '+text
+    }
+    return ''
+  `)
+}
+module.exports = { normalize, fields, inspect, fill, write, prompt }

@@ -118,7 +118,7 @@ async function ensureLogin() {
 // 同一进程内处理一题：异常不会中断整批
 async function runItemSafe(it, opts) {
   try {
-    const r = await runItem({ sco: it.sco, name: it.name, ratio:opts.ratio, resolveAI: opts.resolveAI, dwell: opts.dwell, settle: opts.settle, mode: opts.mode });
+    const r = await runItem({ sco: it.sco, name: it.name, rate:opts.rate, ratio:opts.ratio, resolveAI: opts.resolveAI, dwell: opts.dwell, settle: opts.settle, mode: opts.mode });
     return r || { status: 'error' };
   } catch (e) {
     if (e && e.aborted) { log('   已终止当前题目'); return { status: 'aborted' }; }
@@ -255,9 +255,11 @@ async function runBatchImpl(opts) {
   log('=== 自动学习助手 v' + VERSION + ' 启动 ===');
   log('单元=' + units.join(',') + '  提交后停留=' + settle + 's  视频/阅读页停留=' + dwell + 's  本次上限=' + Math.round(budget / 60) + '分钟');
   log('作答模式=' + (mode === 'objective' ? '只做客观题（问答页整页跳过）' : '主客观都做（问答页用答案库/平台答案作答）'));
+  const rate=require('./playback').normalize(opts.rate ?? cfg.playbackRate)
+  log('音视频倍速 '+rate+'×')
   log('自然停留=' + (cfg.naturalMode
-    ? '开（音视频原速播完不快进，提交前随机停留 ' + cfg.naturalMinSec + '~' + cfg.naturalMaxSec + 's）'
-    : '关（音视频 ' + cfg.playbackRate + 'x 快进，提交前不额外停留）'));
+    ? '开（提交前随机停留 ' + cfg.naturalMinSec + '~' + cfg.naturalMaxSec + 's）'
+    : '关（提交前不额外停留）'));
   const limitNotes = [];
   if (maxItems) limitNotes.push('单日上限 ' + maxItems + ' 项（今日已处理 ' + dayCount + ' 项）');
   if (stopPct) limitNotes.push('所选单元进度达 ' + stopPct + '% 即停');
@@ -345,7 +347,7 @@ async function runBatchImpl(opts) {
         setState({ index: processed, current: { name: it.name, sco: it.sco, i: processed } });
         const t1 = Date.now();
         checkpointId = checkpoint.begin(it, units);
-        const r = await runItemHeal(it, { dwell, settle, mode, ratio, resolveAI:opts.resolveAI });
+        const r = await runItemHeal(it, { dwell, settle, mode, rate, ratio, resolveAI:opts.resolveAI });
         if (r.status === 'recovery_failed') {
           recoveryFailed = true;
           processed--;

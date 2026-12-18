@@ -16,9 +16,9 @@ async function runItem(opts) {
   const settle = Number(opts.settle == null ? cfg.settleSeconds : opts.settle);
   if (opts.dry) return {status:'dry'};
   const resub = !!opts.resubmit;
-  // v1.8 自然停留模式（防查作答时间，用户自选）：音视频按原速 1x 播完，提交前随机停留
+  // v1.8 自然停留模式（防查作答时间，用户自选）：播放倍速独立设置，提交前随机停留
   const natural = opts.natural != null ? !!opts.natural : !!cfg.naturalMode;
-  const rate = natural ? 1 : Number(opts.rate || cfg.playbackRate);
+  const rate = require('./playback').normalize(opts.rate ?? cfg.playbackRate);
   const randDwell = () => {
     const lo = Math.max(1, Math.round(cfg.naturalMinSec || 15));
     const hi = Math.max(lo, Math.round(cfg.naturalMaxSec || lo));
@@ -224,8 +224,9 @@ async function runItem(opts) {
       if(weak && hit.answer)backupAnswers.set(r.i,hit.answer);
       const reference=opts.resolveAI && r.key ? answerBank.deriveAnswer(r.key) : '';
       const conflict=reference && hit?.answer && mixed.clean(reference)!==mixed.clean(hit.answer);
-      const ans = conflict ? null : (!weak && hit?.answer) || reference || answerBank.deriveAnswer(r.key);
-      if(conflict) backupAnswers.set(r.i,weak?reference:hit.answer);
+      const askFirst=opts.resolveAI && (weak || !mixed.clean(hit?.answer) || conflict);
+      const ans = askFirst ? null : hit?.answer || answerBank.deriveAnswer(r.key);
+      if(askFirst) backupAnswers.set(r.i,conflict&&!weak?hit.answer:reference||hit?.answer);
       answers.set(r.i,ans);
       return {ans};
     });
@@ -308,18 +309,16 @@ async function runItem(opts) {
     }
     // 真正的「无题目」页：纯视频/纯文本。有媒体就播放并等它结束，否则短停留
     const pd = Math.min(dwell, cfg.passiveDwellSeconds || 8);
-    const media = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.round(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
+    const media = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.ceil(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
     const maxDur = Math.max(0, ...media.filter(p => p.dur).map(p => p.dur));
     if (maxDur > 0) {
-      // 自然模式：媒体按原速播完，等待上限放宽到真实时长；快进模式保持原来的 2 分钟上限
-      const cap = natural ? Math.ceil(maxDur / rate * 1000) + 90000 : 120000;
-      out('PASSIVE_MEDIA 播放 ' + media.length + ' 个媒体（总时长 ' + maxDur + 's，' + (natural ? '原速' : '倍速 ' + rate + 'x') + '）');
-      const deadline = Date.now() + Math.min(Math.ceil(maxDur / rate * 1000) + 30000, cap);
+      out('PASSIVE_MEDIA 播放 ' + media.length + ' 个媒体（总时长 ' + maxDur + 's，' + ('倍速 ' + rate + 'x') + '）');
+      const deadline = Date.now() + require('./playback').waitMs(maxDur,rate);
       while (Date.now() < deadline) {
         await sleep(1500);
-        const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1)})})()`, 8000) || '{}');
+        const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1)})})()`, 8000) || '{}');
         if (!st.n || st.allDone) { out('MEDIA_DONE'); break; }
-        await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
+        await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
       }
     } else {
       out('PASSIVE dwell=' + pd + ' (areas=' + info.areas + ')');
@@ -344,19 +343,17 @@ async function runItem(opts) {
   await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: 800, y: 120, button: 'left', clickCount: 1 }, 2000);
   await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 800, y: 120, button: 'left', clickCount: 1 }, 2000);
   await sleep(200);
-  const played = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.round(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
+  const played = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.ceil(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
   const maxDur = Math.max(0, ...played.filter(p => p.dur).map(p => p.dur));
   out('PLAY ' + JSON.stringify(played));
   if (maxDur > 0) {
-    // 自然模式：按真实时长等待（媒体原速播完）；快进模式保持 2 分钟上限
-    const cap = natural ? Math.ceil(maxDur / rate * 1000) + 90000 : 120000;
-    out('MEDIA_WAIT 等待 ' + Math.ceil(maxDur / rate) + 's（' + (natural ? '自然停留：原速播完' : '倍速 ' + rate + 'x') + '）');
-    const deadline = Date.now() + Math.min(Math.ceil(maxDur / rate * 1000) + 30000, cap);
+    out('MEDIA_WAIT 等待 ' + Math.ceil(maxDur / rate) + 's（' + ('倍速 ' + rate + 'x') + '）');
+    const deadline = Date.now() + require('./playback').waitMs(maxDur,rate);
     while (Date.now() < deadline) {
       await sleep(1500);
-      const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1),list:ms.map(m=>Math.round(m.currentTime))})})()`, 8000) || '{}');
+      const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1),list:ms.map(m=>Math.round(m.currentTime))})})()`, 8000) || '{}');
       if (!st.n || st.allDone) { out('MEDIA ' + JSON.stringify(st.list || [])); break; }
-      await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>m.duration>3).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
+      await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
     }
   }
 
@@ -572,33 +569,30 @@ async function runItem(opts) {
 
   // A hidden bank can coexist with unrelated editors and independent pickers.
   const remaining = bmeta.filter(m => !written.has(m.i - 1) && (String(m.key ?? '').trim() || (opts.resolveAI && !m.cur)));
-  const blankPrompt = i => js(`(()=>{${BLANK_FRAME}
-    const el=slots[${i-1}]?.ui;
-    const block=el?.closest('p,li,td,div');
-    if(!block || slots.filter(s=>block.contains(s.ui)).length!==1)return '';
-    const copy=block.cloneNode(true);
-    copy.querySelectorAll('.key,script,style,textarea,input,.optionsPicker').forEach(n=>n.remove());
-    copy.querySelectorAll('et-blank,span.blank').forEach(n=>n.textContent=' ___ ');
-    return copy.textContent.trim();
-  })()`,5000);
+  const blankPrompt = i => js(blanks.prompt(FRAME,i-1),5000);
   if (remaining.length) {
     const needPicker = remaining.filter(m => !m.editable && !m.cur);
-    const pools = new Map();
+    const pools = new Map(), bankPools=new Set();
     for (const m of needPicker) {
       const rect = JSON.parse(await js(`(()=>{${BLANK_FRAME}const bl=slots.map(s=>s.ui)[${m.i - 1}];if(!bl)return 'null';bl.scrollIntoView({block:'center'});const r=bl.getBoundingClientRect();${frameOffset}return JSON.stringify({x:r.left+fr.left+r.width/2,y:r.top+fr.top+r.height/2})})()`, 8000) || 'null');
       if (!rect) continue;
       await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await sleep(450);
-      const opts = JSON.parse(await js(`(()=>{${FRAME}const p=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!p)return '[]';const lv=[...p.querySelectorAll('*')].filter(e=>e.children.length===0&&e.textContent.trim());const out=[];for(const e of lv){const t=e.textContent.trim();if(!out.includes(t))out.push(t)}return JSON.stringify(out)})()`, 8000) || '[]');
-      if (!opts.length) {
+      const choices = JSON.parse(await js(`(()=>{${FRAME}const p=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!p)return '[]';const lv=[...p.querySelectorAll('*')].filter(e=>e.children.length===0&&e.textContent.trim());const out=[];for(const e of lv){const t=e.textContent.trim();if(!out.includes(t))out.push(t)}return JSON.stringify(out)})()`, 8000) || '[]');
+      if (!choices.length) {
         const fresh = await js(blanks.inspect(FRAME), 8000);
         const field = fresh?.[m.i - 1];
         if (fresh?.length === bmeta.length && field?.editable && !field.cur && field.key === m.key) {
-          if (await typeBlank(m.i - 1, m.key) === 'verified') continue;
+          if(!m.key&&opts.resolveAI){m.editable=true;continue}
+          if (m.key && await typeBlank(m.i - 1, m.key) === 'verified') continue;
         }
       }
-      pools.set(m.i, opts);
+      if(opts.resolveAI && !choices.length && bank.length && await js('(()=>{'+FRAME+'return d.querySelectorAll("et-options").length===1})()',5000)){
+        choices.push(...bank.map(entry=>entry.txt));
+        bankPools.add(m.i);
+      }
+      pools.set(m.i, choices);
       await c.cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
       await c.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
       await sleep(200);
@@ -634,21 +628,34 @@ async function runItem(opts) {
         plan.push({ i: m.i, key: m.key, mode: 'type' });
         continue;
       }
-      let best = { opt: null, s: 0 };
+      let best = { opt: null, s: 0 },fromAI=false,sourcePrompt='';
       for (const o of pools.get(m.i) || []) { const s = sc(m.key, o); if (s > best.s) best = { opt: o, s }; }
       if(opts.resolveAI && (!best.opt || best.s<0.45) && pools.get(m.i)?.length){
         const prompt=await blankPrompt(m.i);
         const option=await opts.resolveAI(prompt,pools.get(m.i));
-        if(option && prompt===await blankPrompt(m.i)){
+        if(option && pools.get(m.i).filter(v=>v===option).length===1 && prompt===await blankPrompt(m.i)){
+          fromAI=true;sourcePrompt=prompt;
           aiChecks.push(async()=>prompt===await blankPrompt(m.i));
           best={opt:option,s:1};
         }
       }
-      plan.push({ i: m.i, key: m.key, mode: 'pick', opt: best.opt, s: +best.s.toFixed(2) });
+      if(opts.resolveAI && !pools.get(m.i)?.length)out('AI 未调用：未读取到可选答案，请检查题目控件');
+      plan.push({ i: m.i, key: m.key, ai:fromAI,sourcePrompt, mode: 'pick', opt: best.opt, s: +best.s.toFixed(2) });
+    }
+    async function aiChecksForPicker(p){
+      if(!p.sourcePrompt||p.sourcePrompt!==await blankPrompt(p.i))return false
+      const live=await js(blanks.inspect(FRAME),8000)
+      if(live?.length!==bmeta.length||live[p.i-1]?.cur)return false
+      return js(`(()=>{${FRAME}
+        const root=${bankPools.has(p.i)}?d.querySelector('et-options'):[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null)
+        if(!root)return false
+        const texts=[...root.querySelectorAll(${bankPools.has(p.i)?"'li'":"'*'"})].filter(e=>${bankPools.has(p.i)}||!e.children.length).map(e=>e.textContent.trim()).filter(Boolean)
+        return JSON.stringify(texts)===${JSON.stringify(JSON.stringify(pools.get(p.i)))}
+      })()`,5000)
     }
     if (plan.length) out('PLAN n=' + plan.length);
     const bad = plan.filter(p => p.mode === 'pick' && (!p.opt || p.s < 0.45));
-    if (bad.length) { out('MAP_FAIL ' + JSON.stringify(bad).slice(0, 400)); await shot('map_fail'); await backToCat(); return { status: 'map_fail' }; }
+    if (bad.length) { out('MAP_FAIL 未匹配的空位：' + bad.map(p=>p.i).join(',')); await shot('map_fail'); await backToCat(); return { status: 'map_fail' }; }
 
     for (const p of plan) {
       if (p.mode === 'keep') { out('FILL ' + p.i + ' kept ' + JSON.stringify(p.cur)); continue; }
@@ -658,6 +665,7 @@ async function runItem(opts) {
       } else {
         const curv = await js(`(()=>{${BLANK_FRAME}return slots[${p.i - 1}]?.value() || ''})()`, 8000);
         if (curv && curv.toLowerCase() === String(p.opt).toLowerCase()) { out('FILL ' + p.i + ' already'); continue; }
+        if(p.ai&&curv){await backToCat();return {status:'manual'}}
         written.set(p.i - 1, p.opt);
         let now = '';
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -672,7 +680,17 @@ async function runItem(opts) {
               await sleep(600);
             }
           }
-          await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'nopicker';const t=${JSON.stringify(String(p.opt).toLowerCase())};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'nooption';o.click();return 'ok'})()`, 8000);
+          if(p.ai && !await aiChecksForPicker(p)){await backToCat();return {status:'manual'}}
+          if(bankPools.has(p.i)){
+            const clicked=await js(`(()=>{${FRAME}
+              const groups=d.querySelectorAll('et-options');
+              if(groups.length!==1)return false;
+              const hits=[...groups[0].querySelectorAll('li')].filter(li=>li.textContent.trim()===${JSON.stringify(p.opt)});
+              if(hits.length!==1)return false;
+              hits[0].click();return true;
+            })()`,8000)
+            if(!clicked){await backToCat();return {status:'manual'}}
+          }else await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'nopicker';const t=${JSON.stringify(String(p.opt).toLowerCase())};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'nooption';o.click();return 'ok'})()`, 8000);
           await sleep(350);
           now = await js(`(()=>{${BLANK_FRAME}return slots[${p.i - 1}]?.value() || ''})()`, 8000);
           if (now && now.toLowerCase() === String(p.opt).toLowerCase()) break;
@@ -690,6 +708,7 @@ async function runItem(opts) {
         }
         await c.cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
         await c.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
+        if(p.ai&&now!==p.opt){await backToCat();return {status:'incomplete'}}
         const okFill = now && now.toLowerCase() === String(p.opt).toLowerCase() ? 'OK' : 'MISMATCH';
         out('FILL ' + p.i + ' ' + JSON.stringify(p.opt) + ' => ' + JSON.stringify(now) + ' ' + okFill);
       }

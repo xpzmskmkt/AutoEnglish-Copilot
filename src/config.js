@@ -16,7 +16,7 @@ const PROFILE = path.join(ROOT, 'profile');
 
 for (const d of [DATA, LOGS, PROFILE]) { try { fs.mkdirSync(d, { recursive: true }); } catch (e) { } }
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 
 const DEFAULTS = {
   courseId: '',
@@ -30,14 +30,14 @@ const DEFAULTS = {
   sessionMinutes: 30,
   debugPort: 0,
   browserPath: '',
-  playbackRate: 16,
+  playbackRate: 1,
   profileDir: '',
   // 程序退出时是否关闭调试浏览器（关闭后窗口和登录态窗口一起退出；保留则下次免登录）
   closeBrowserOnExit: false,
   // 作答模式：objective = 只做客观题（选择/判断/填空），问答页整页跳过
   //           both      = 客观题 + 问答题（问答页按答案库/平台 key 作答）
   answerMode: 'both',
-  // 自然停留模式（防查作答时间，用户自选）：开启后音视频按原速（1x）播完不快进，
+  // 自然停留模式（防查作答时间，用户自选）：开启后播放速度独立设置，
   // 并且提交前在 [naturalMinSec, naturalMaxSec] 区间内随机停留一段时间再 Submit
   naturalMode: false,
   naturalMinSec: 15,

@@ -28,8 +28,12 @@ function findBrowser() {
   return '';
 }
 
-async function ensure() {
+async function ensure(openLogin=false) {
   if (await probe()) {
+    if(openLogin&&!cfg.courseId){
+      const tab=await require('./cdp').newTab(catalogUrl())
+      return !!tab?.id
+    }
     const n = await tidy();
     if (n) log('清理了 ' + n + ' 个多余标签页');
     log('浏览器已在调试端口上运行，直接复用');

@@ -4,6 +4,7 @@ module.exports = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="${require('./app-icon')}">
 <title>AutoEnglish Copilot for WE Learn</title>
 <style>
 :root{
@@ -308,12 +309,20 @@ ${require('./library-style')}
 #library [hidden]{display:none}
 #library,#about{max-width:800px}
 #library .lib-answer{white-space:pre-wrap}
+#welcomeLogin{background:#edf4ff;color:#183459;border:1px solid #d0e2fc;padding:16px 20px;border-radius:16px;margin-bottom:16px}
+#guideLogin #welcomeLogin{background:none;border:none;padding:0;margin:8px 0}
+#guideLogin #welcomeLogin h2,#guideLogin #loginStatus:not(.updated){display:none}
+#welcomeLogin h2{font-size:17px;margin:0}
+#welcomeLogin p{font-size:13px;margin:6px 0 13px;line-height:1.55}
+#welcomeLogin .btn{background:white;color:#145cc3;margin-right:6px}
+#welcomeLogin .btn-primary{background:#1465df;color:white}
+#playRate{padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);font:inherit;width:100%}
 </style>
 </head>
 <body>
 <div class="app">
   <nav aria-label="主导航">
-    <div class="wordmark"><svg viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span style="line-height:1.15;font-size:14px">AutoEnglish<br>Copilot</span></div>
+    <div class="wordmark"><img alt="" width="32" height="32" src="${require('./app-icon')}"><span style="line-height:1.15;font-size:14px">AutoEnglish<br>Copilot</span></div>
 <button data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11L12 3l9 8v10h-6v-7H9v7H3Z"/></svg>学习概览</button>
 <button data-page="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H4v16h16V5h-2 M8 3h8v4H8z M8 14l3 3 5-6"/></svg>任务列表</button>
 <button data-page="library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5v16H4zM9 4h5v16H9zM14 6l4-1 4 14-4 1z"/></svg>资料库</button>
@@ -323,7 +332,7 @@ ${require('./library-style')}
 <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"/></svg>设置</button>
 
 <button data-page="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>关于</button>
-    <div id="ver">v1.0.0</div>
+    <div id="ver">v1.0.1</div>
   </nav>
   <main>
     <div class="top"><h1 id="title">学习概览</h1>
@@ -347,6 +356,7 @@ ${require('./library-style')}
     <section id="guide" hidden aria-label="新手引导">
       <div class="line"><span>新手引导　<span id="guideStep"></span></span><button id="guideSkip" class="linkish">跳过引导</button></div>
       <div aria-live="polite"><h2 id="guideTitle"></h2><p id="guideText"></p></div>
+      <div id="guideLogin"></div>
       <p class="hint" id="guideRisk">AI 默认关闭。启用自动答题辅助后，题干和选项可能发送至所选服务商并产生费用。目标低于 100% 时会主动选错部分单选题和判断题并提交。</p>
       <div class="guideActions">
         <button class="linkish" id="guideGo"></button>
@@ -355,6 +365,13 @@ ${require('./library-style')}
       </div>
     </section>
     <div id="home" class="page">
+      <div id="homeLoginHost"></div>
+      <section id="welcomeLogin" hidden aria-label="首次登录">
+        <h2>先登录，再选择课程</h2>
+        <p id="loginStatus" role="status">点击「登录 WE Learn ↗」打开浏览器，完成登录后回到这里扫描课程。已登录可直接扫描。</p>
+        <div><button class="btn btn-primary" id="homeLogin" data-act="login">登录 WE Learn ↗</button>
+        <button class="btn" id="homeScan">扫描课程</button></div>
+      </section>
       <button id="courseLink" class="linkish">选择课程 ›</button>
       <div class="summary">
         <div id="ring"><span id="ratio">—</span></div>
@@ -461,7 +478,7 @@ ${require('./library-style')}
       </div>
     <details class="sect">
       <summary style="cursor:pointer">本地数据 · 备份与迁移</summary>
-      <p class="hint">请先退出旧版。选择全新解压的 3.0 目录作为目标。只迁移配置、题库和历史，保留原文件，不迁移登录状态。</p>
+      <p class="hint">请先退出旧版。选择全新解压的程序目录作为目标。只迁移配置、题库和历史，保留原文件，不迁移登录状态。</p>
       <label for="legacyPath">旧版程序目录或备份文件</label>
       <input id="legacyPath" style="width:100%" placeholder="粘贴本机完整路径" autocomplete="off">
       <button class="linkish" id="legacyPreview">预览迁移</button>
@@ -482,10 +499,10 @@ ${require('./library-style')}
         </div>
         <p class="hint" id="displayHelp"></p>
       </section>
-      <div class="menu"><button data-act="login">打开浏览器登录 ↗</button></div>
+      <div class="menu"><button data-act="login">登录 WE Learn ↗</button></div><p class="hint" id="settingsLoginStatus" role="status">在浏览器中完成登录，再点击下方「扫描课程」。</p>
 <div class="sect">
       <div class="sect-hd"><h3>课程</h3><span class="note" id="courseNote"></span></div>
-      <button class="linkish" id="btnScan">扫描账号下的课程</button>
+      <button class="linkish" id="btnScan">扫描课程</button>
       <div class="courses" id="courseList"></div>
       <div class="hint">换学期 / 换课程时点上面扫描，再点选一门即可切换，选择会自动保存。</div>
     </div>
@@ -515,6 +532,10 @@ ${require('./library-style')}
       <div class="sect-hd"><h3>运行参数</h3></div>
       <div class="grid2">
         <div class="field">
+          <label for="playRate">音视频倍速</label>
+          <select id="playRate"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1× 原速</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select>
+        </div>
+        <div class="field">
           <label for="minutes">本次运行上限</label>
           <div class="inp"><input id="minutes" type="number" min="1" max="600" step="5" value="30"><span class="unit">分钟</span></div>
         </div>
@@ -543,7 +564,7 @@ ${require('./library-style')}
       <div class="hint">提交成功、题目锁上后再停留这么久，用于计分。单日上限 / 进度阈值填 0 表示不限制，达到即自动停止。</div>
       <div class="natbox">
         <label class="switch"><input type="checkbox" id="natural"><span class="natlbl">自然停留模式</span></label>
-        <div class="hint" id="naturalHint">开启后：视频/语音按<b>原速</b>播完不快进，且提交前在下方区间内<b>随机停留</b>，停留区间可在下方设置。</div>
+        <div class="hint" id="naturalHint">开启后，提交前将在设定区间内随机停留。音视频倍速独立设置。</div>
         <div class="grid2" id="naturalCfg" hidden>
           <div class="field">
             <label for="natMin">最短停留</label>
@@ -644,6 +665,7 @@ ${require('./library-style')}
       button.setAttribute('aria-current',active?'page':'false');
       if(active)$('title').textContent=button.textContent;
     });
+    placeLogin();
     document.querySelector('main').scrollTop=0;
     if(id==='history' && $('autoScroll').checked)$('logBox').scrollTop=$('logBox').scrollHeight;
   }
@@ -755,6 +777,7 @@ ${require('./library-style')}
     $('btnStop').disabled = !on;
     $('btnStop').hidden=!on;
     $('btnStart').hidden=on;
+    $('playRate').disabled = on;
     $('minutes').disabled = on;
     $('settle').disabled = on;
     $('natural').disabled = on;
@@ -762,7 +785,7 @@ ${require('./library-style')}
     $('natMax').disabled = on;
     $('maxItems').disabled = on;
     $('stopAt').disabled = on;
-    $('btnScan').disabled = on;
+    loginControls(on);
     var i, els;
     els = document.querySelectorAll('#unitChips button');
     for (i = 0; i < els.length; i++) els[i].disabled = on;
@@ -952,8 +975,8 @@ ${require('./library-style')}
     $('natural').checked = !!on;
     $('naturalCfg').hidden = !on;
     $('naturalHint').innerHTML = on
-      ? '已开启：视频/语音按<b>原速</b>播完不快进，提交前在下方区间内<b>随机停留</b>（防查作答时间）。'
-      : '开启后：视频/语音按<b>原速</b>播完不快进，且提交前在下方区间内<b>随机停留</b>，停留区间可在下方设置。';
+      ? '已开启，提交前将在下方区间内随机停留。音视频倍速保持不变。'
+      : '开启后，提交前将在设定区间内随机停留。音视频倍速独立设置。';
     try { window.localStorage.setItem(pref('natural'), on ? '1' : '0'); } catch (e) {}
   }
   $('natural').onchange = function(){ setNatural(this.checked);preview(); };
@@ -983,11 +1006,29 @@ ${require('./library-style')}
       })(list[i]);
     }
   }
+  var loginPending=false;
+  function loginControls(on){
+    document.querySelectorAll('[data-act="login"],#btnScan,#homeScan').forEach(function(el){el.disabled=!!(on||loginPending);});
+  }
+  function loginStatus(message){
+    $('loginStatus').classList.add('updated');
+    $('loginStatus').textContent=message;
+    $('settingsLoginStatus').textContent=message;
+  }
+  $('homeScan').onclick=function(){
+    if(this.disabled)return;
+    navigate('settings');
+    $('btnScan').scrollIntoView({block:'center'});
+    $('btnScan').click();
+  };
   $('btnScan').onclick = function(){
     if (this.disabled) return;
+    loginPending=true;loginControls(true);loginStatus('正在读取课程列表…');
     this.textContent = '扫描中…';
     post('/api/scan_courses').then(function(r){
-      $('btnScan').textContent = '扫描账号下的课程';
+      loginPending=false;loginControls(S.running);
+      loginStatus(r?.ok&&r.courses?.length?'已扫描到课程，请在「设置 → 课程」中选择。':r?.error||'未找到课程，请在浏览器完成登录后重试。');
+      $('btnScan').textContent = '扫描课程';
       if (r && r.ok){
         renderCourses(r.courses, window._cfgCourse);
         if (r.courses && r.courses.length) toast('识别到 ' + r.courses.length + ' 门课程');
@@ -1275,21 +1316,29 @@ ${require('./library-style')}
       warnPrefs();
     }
   }
+  function placeLogin(){
+    const inline=!$('guide').hidden&&!guideIndex&&!$('home').hidden;
+    $('guideGo').hidden=inline&&!window._cfgCourse;
+    const host=$(inline?'guideLogin':'homeLoginHost');
+    if($('welcomeLogin').parentNode!==host)host.appendChild($('welcomeLogin'));
+  }
   function showStep(index){
     guideIndex=index;
     const step=guideCopy.steps[index];
     $('guideStep').textContent=(index+1)+' / '+guideCopy.steps.length;
     $('guideRisk').hidden=index!==guideCopy.steps.length-1;
     $('guideTitle').textContent=step[0];
-    $('guideText').textContent=step[1];
-    $('guideGo').textContent=step[2];
+    $('guideText').textContent=!index&&window._cfgCourse?'已选择课程。如需重新登录，请前往设置，点击「登录 WE Learn ↗」。更换课程时请点击「扫描课程」。':step[1];
+    $('guideGo').textContent=index||window._cfgCourse?step[2]:'在设置中登录';
     if(!index && document.activeElement===$('guidePrev'))$('guideNext').focus();
     $('guidePrev').disabled=!index;
     $('guideNext').textContent=index===guideCopy.steps.length-1?'完成':'下一步';
     $('guide').hidden=false;
+    placeLogin();
   }
   function finishGuide(){
     $('guide').hidden=true;
+    placeLogin();
     uiSave('guideDone','1');
     document.querySelector('nav [aria-current=page]')?.focus();
   }
@@ -1394,6 +1443,7 @@ ${require('./library-style')}
       units: units,
       minutes: Number($('minutes').value) || 30,
       settle: Number($('settle').value) >= 0 ? Number($('settle').value) : 5,
+      rate:Number($('playRate').value),
       natural: $('natural').checked,
       naturalMin: Number($('natMin').value) || 15,
       naturalMax: Number($('natMax').value) || 240,
@@ -1401,7 +1451,7 @@ ${require('./library-style')}
       stopAtPct: Math.min(100, Math.max(0, Number($('stopAt').value) || 0))
     };
     try { window.localStorage.setItem(pref('cfg'), JSON.stringify(body)); } catch (e) {}
-    confirmBox('开始本轮任务','已选 '+units.length+' 个单元。关闭信任时不会自动调用 AI。','开始',function(key){
+    confirmBox('开始本轮任务','已选 '+units.length+' 个单元，音视频 '+body.rate+'×。关闭信任时不会自动调用 AI。','开始',function(key){
       body.targetAccuracy=$('runTarget').valueAsNumber;
       if(body.targetAccuracy<100)body.applyTarget=true;
       if(key===null){body.trustAI=true;body.useSaved=true;}
@@ -1432,7 +1482,15 @@ ${require('./library-style')}
     acts[j].onclick = function(){
       if (this.disabled) return;
       var act = this.getAttribute('data-act');
-      if (act === 'reset'){
+      if(act==='login'){
+        loginPending=true;loginControls(true);loginStatus('正在打开 WE Learn…');
+        post('/api/login').then(function(r){
+          loginPending=false;loginControls(S.running);
+          loginStatus(!r?.ok?r?.error||'无法打开登录页面，请重试。':r.opened?'请在浏览器完成登录，再回到这里点击「扫描课程」。':'登录状态有效，可以扫描课程。');
+          $('homeScan').classList.toggle('btn-primary',!!r?.ok);
+          $('homeLogin').classList.toggle('btn-primary',!r?.ok);
+        });
+      } else if (act === 'reset'){
         confirmBox('清空本地记录', '已完成的项会被重新扫描一遍，平台成绩不受影响。确定清空？', '清空', function(){
           post('/api/reset').then(function(r){ toast(r && r.ok ? '已清空本地记录' : '清空失败', !(r && r.ok)); });
         });
@@ -1501,6 +1559,8 @@ ${require('./library-style')}
     $('maxItems').value = c.maxItems == null ? 0 : c.maxItems;
     $('stopAt').value = c.stopAtPct == null ? 0 : c.stopAtPct;
     window._cfgCourse = c.courseId || '';
+    $('welcomeLogin').hidden=!!c.courseId;
+    $('courseLink').hidden=!c.courseId;
     $('courseLink').textContent=c.courseId?'当前课程 · '+c.courseId+' ›':'登录并选择课程 ›';
     courseNote();
     prefs=(d.instance||'local')+'.'+(d.scope||window._cfgCourse);

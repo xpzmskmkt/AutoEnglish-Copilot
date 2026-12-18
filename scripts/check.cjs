@@ -38,7 +38,7 @@ for (const [name, sub] of [['source', 0], ['AutoEnglish.exe', 2], ['AutoEnglish-
       }
     }
     const args = sub ? [] : ['src/main.js']
-    assert.match(run(cmd, [...args, '--help'], dir), /v1\.0\.0\b/)
+    assert.match(run(cmd, [...args, '--help'], dir), /v1\.0\.1\b/)
     assert.match(run(cmd, [...args, '--bank'], dir), /共 0 条/)
     console.log(name, 'OK')
   } finally {

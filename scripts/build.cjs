@@ -10,6 +10,7 @@ try {
     if (!name.endsWith('.js')) continue
     fs.copyFileSync(path.join(root, 'src', name), path.join(stage, name))
   }
+  const icon=path.join(root,'webview/AutoEnglish.ico')
   const manifest = require('./manifest.cjs')
   const inputs = manifest.inputs(stage)
   const env = { ...process.env }
@@ -19,10 +20,11 @@ try {
     'main.js', '--targets', 'node22-win-x64', '--output', 'raw.exe'
   ], { cwd: stage, env, stdio: 'inherit' })
   execFileSync(path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'), [
-    '/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/r:System.Windows.Forms.dll',
+    '/nologo', '/codepage:65001', '/target:winexe', '/win32icon:'+icon, '/platform:x64', '/r:System.Windows.Forms.dll',
     '/r:System.Drawing.dll', '/out:' + path.join(out, 'AutoEnglish-tray.exe'), path.join(root, 'webview/TrayHost.cs')
   ], { stdio: 'inherit' })
   const buf = fs.readFileSync(path.join(stage, 'raw.exe'))
+  require('./icon.cjs')(buf,fs.readFileSync(icon))
   const pe = buf.readUInt32LE(60)
   if (buf.readUInt32LE(pe) !== 0x4550 || buf.readUInt16LE(pe + 4) !== 0x8664) throw Error('Expected x64 PE')
   for (const [file, subsystem] of [['AutoEnglish.exe', 2], ['AutoEnglish-cli.exe', 3]]) {

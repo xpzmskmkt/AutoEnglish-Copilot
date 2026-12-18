@@ -47,7 +47,7 @@ function saveMode(m) {
   require('./config').saveConfig({answerMode:m});
 }
 
-const HELP = `AutoEnglish Copilot for WE Learn v1.0.0
+const HELP = `AutoEnglish Copilot for WE Learn v1.0.1
 
 双击 AutoEnglish.exe 直接打开图形界面（操作盘 / 运行过程 / 日志 三块分开）。
 AutoEnglish.exe 没有控制台，要敲命令请改用 AutoEnglish-cli.exe（参数完全相同）。
@@ -63,7 +63,7 @@ AutoEnglish.exe 没有控制台，要敲命令请改用 AutoEnglish-cli.exe（�
   AutoEnglish-cli.exe --minutes 20        本次运行时长上限（分钟）
   AutoEnglish-cli.exe --settle 5          提交成功后停留秒数（识别到 Reset 才开始计时）
   AutoEnglish-cli.exe --dwell 40          视频/阅读页停留秒数（这类页面没有题目）
-  AutoEnglish-cli.exe --natural           自然停留模式：音视频原速播完不快进，
+  AutoEnglish-cli.exe --natural           自然停留模式：音视频默认 1×，
                                         提交前在区间内随机停留（防查作答时间）
   AutoEnglish-cli.exe --natural-min 15    随机停留最短秒数（默认 15）
   AutoEnglish-cli.exe --natural-max 240   随机停留最长秒数（默认 240，建议 180~240）
@@ -102,8 +102,8 @@ v1.9 新增：
   · 停止条件：单日题量上限、进度阈值；界面「运行过程」新增单元×小节进度热力图。
 
 自然停留模式（用户自选）：
-  · 关（默认）：视频 16x 快进、随到随交，速度最快。
-  · 开（--natural 或界面开关）：视频/语音按 1x 原速播完 + 提交前随机停留
+  · 关（默认）：音视频默认 1×，不额外停留。
+  · 开（--natural 或界面开关）：视频/语音按所选倍速播放 + 提交前随机停留
     [min, max] 秒；页面停留时间 ≈ 媒体真实时长 + 随机停留，更接近真人节奏。
 
 界面怎么用：
@@ -128,7 +128,7 @@ v1.9 新增：
 async function menu() {
   const driver = require('./driver');
   const { cfg } = require('./config');
-  console.log('\n========== AutoEnglish Copilot for WE Learn v1.0.0（字符菜单） ==========');
+  console.log('\n========== AutoEnglish Copilot for WE Learn v1.0.1（字符菜单） ==========');
   for (;;) {
     console.log('\n当前作答模式：' + modeLabel(cfg.answerMode) + (cfg.answerMode === 'objective' ? '（问答页会跳过）' : '（问答页也会作答）'));
     console.log('请选择要执行的操作：');

@@ -23,6 +23,32 @@ module.exports = async function (page, url) {
       document.querySelector('#aiStats').textContent.includes('累计'),null,{timeout:10000});
     const text = async (sel) => ((await page.locator(sel).textContent()) || '').trim();
     assert.equal(await text('#ver'), EXPECTED_VER);
+    assert.ok(await page.isVisible('#homeLogin'));
+    await page.click('#privacyOK');
+    assert.ok(await page.isVisible('#guideLogin #homeLogin'));
+    await page.click('#guideSkip');
+    assert.ok(await page.isVisible('#homeLoginHost #homeLogin'));
+    assert.equal(await page.locator('#playRate').inputValue(),'1');
+    assert.deepEqual(badApi,[]);
+    const login=route=>route.fulfill({json:{ok:true,opened:true}});
+    const scan=route=>route.fulfill({json:{ok:true,courses:[{cid:'92',name:'Sample course'}]}});
+    await page.route('**/api/login',login);
+    await page.route('**/api/scan_courses',scan);
+    try {
+      await page.click('#homeLogin',{timeout:4000});
+      await page.waitForSelector('#homeScan.btn-primary',{timeout:4000});
+      assert.match(await text('#loginStatus'),/扫描课程/);
+      await page.click('#homeScan',{timeout:4000});
+      await page.waitForSelector('#courseList .crow',{timeout:4000});
+      assert.match(await text('#courseList'),/Sample course/);
+      await page.selectOption('#playRate','1.5');
+      assert.equal(await page.inputValue('#playRate'),'1.5');
+      await page.selectOption('#playRate','1');
+    } finally {
+      await page.unroute('**/api/login',login);
+      await page.unroute('**/api/scan_courses',scan);
+    }
+    console.log('First login, course scanning and speed picker OK (offline)');
     for (const name of ['about', 'ai', 'library', 'home']) {
       await page.locator(`[data-page="${name}"]`).click();
       await page.locator(`#${name}`).waitFor({ state: 'visible', timeout: 5000 });

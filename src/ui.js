@@ -120,6 +120,7 @@ async function actStart(body) {
     opts.resolveAI = require('./fallback').createFallback(body.aiKey,undefined,message=>log(message),body.provider);
     if (!opts.resolveAI) return {ok:false,error:'请填写有效的服务商 API Key'};
   }
+  opts.rate=require('./playback').normalize(body.rate)
   if (body.settle != null && body.settle !== '') opts.settle = Number(body.settle);
   if (body.dwell != null && body.dwell !== '') opts.dwell = Number(body.dwell);
   // v1.8 自然停留开关（用户自选是否启用）
@@ -158,7 +159,8 @@ async function actLogin() {
   const driver = require('./driver');
   busy = true;
   try {
-    if (!await edge.ensure()) throw Error('浏览器未能启动');
+    if (!await edge.ensure(true)) throw Error('浏览器未能启动');
+    if (!cfg.courseId) return {ok:true,opened:true};
     if (!await driver.ensureLogin()) throw Error(cfg.courseId ? '未确认登录，请重试' : '请登录后扫描并选择课程');
     return { ok:true };
   } catch (e) {

@@ -16,6 +16,7 @@
 !/webview/
 !/webview/WebView2Host.cs
 !/webview/TrayHost.cs
+!/webview/AutoEnglish.ico
 !/.github/
 !/.github/ISSUE_TEMPLATE/
 !/.github/ISSUE_TEMPLATE/*.md

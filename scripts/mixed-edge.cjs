@@ -17,6 +17,30 @@ async function run() {
   try {
     const page = await browser.newPage({offline:true})
     await page.setContent('<iframe></iframe>')
+    const playback=require('../src/playback')
+    assert.equal(playback.waitMs(240,1),270000)
+    assert.equal(playback.normalize(16),1)
+    const mediaHandlers=source.split('\n').filter(s=>s.includes('const ms=')&&s.includes('m.playbackRate='))
+    assert.equal(mediaHandlers.length,2)
+    for(const line of mediaHandlers){
+      for(const rate of playback.speeds){
+        const expr=line.split('`')[1].replace('${FRAME}','const d=document;').replace('${rate}',String(rate))
+        const actual=await page.evaluate(async code=>{
+          document.querySelectorAll('audio,video').forEach(m=>m.remove())
+          const media=['audio','video'].map(tag=>{
+            const m=document.createElement(tag)
+            Object.defineProperty(m,'duration',{value:240})
+            m.play=async()=>{}
+            document.body.appendChild(m)
+            return m
+          })
+          await eval(code)
+          return media.map(m=>m.playbackRate)
+        },expr)
+        assert.deepEqual(actual,[rate,rate])
+      }
+    }
+    await page.setContent('<iframe></iframe>')
     const frame = 'const d=document.querySelector("iframe").contentDocument;'
     async function exercise({ resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
       await page.evaluate(pure=>{
@@ -62,6 +86,35 @@ async function run() {
       assert.equal(values[0],'OK')
       return {status:result.status,pending,lookups,values,edits:await page.evaluate(()=>window.edits)}
     }
+    const blanks=require('../src/blank-input')
+    for(const scenario of ['off','valid','invalid','stale','changed']){
+      const trusted=scenario!=='off'
+      await page.evaluate(()=>{
+        const d=document.querySelector('iframe').contentDocument
+        d.body.innerHTML='<p>The <et-blank><span class="blank">previous</span></et-blank> sky is <et-blank><span class="blank"></span><span class="key">unknown</span></et-blank>.</p><et-options><li>blue</li><li>white</li></et-options>'
+        for(const li of d.querySelectorAll('li'))li.onclick=()=>{d.querySelectorAll('span.blank')[1].textContent=li.textContent}
+      })
+      const js=expr=>page.evaluate(expr)
+      let calls=0
+      const resolveAI=require('../src/fallback').createFallback('example-fixture-key',async body=>{
+        calls++
+        const q=JSON.parse(body.text)
+        assert.deepEqual(q.options,['blue','white'])
+        assert.match(q.question,/sky is \[TARGET\]/)
+        assert.doesNotMatch(q.question,/previous|unknown/)
+        if(scenario==='stale')await js('document.querySelector("iframe").contentDocument.querySelector("li").textContent="red"')
+        if(scenario==='changed')await js('document.querySelector("iframe").contentDocument.querySelector("p").firstChild.nodeValue="Changed "')
+        return {ok:true,answer:scenario==='invalid'?'{"answer":"red"}':'{"answer":"blue"}'}
+      })
+      const ctx={bmeta:await js(blanks.inspect(frame)),blanks,FRAME:frame,BLANK_FRAME:frame+blanks.fields,frameOffset:'const fr={left:0,top:0};',js,
+        written:new Map(),opts:trusted?{resolveAI}:{},aiChecks:[],bank:[{txt:'blue'},{txt:'white'}],
+        out(){},shot:async()=>{},backToCat:async()=>{},sleep:async()=>{},c:{cmd:async()=>{}}}
+      const result=await vm.runInNewContext('(async()=>{'+section('  const remaining = bmeta','  // ---- 补漏')+'return {status:"ready"}})()',ctx)
+      assert.equal(calls,trusted?1:0)
+      assert.equal(result.status,scenario==='valid'?'ready':scenario==='stale'?'manual':'map_fail')
+      assert.equal((await js(blanks.inspect(frame)))[1].cur,scenario==='valid'?'blue':'')
+      for(const check of ctx.aiChecks)assert.ok(await check())
+    }
     const skip=await exercise({mode:'objective'})
     assert.equal(skip.status,'subjective_skip')
     assert.equal(skip.lookups+skip.edits,0)
@@ -81,6 +134,10 @@ async function run() {
     assert.equal((await exercise({match:'exact',reference:'different',resolveAI})).values[1],'candidate')
     assert.equal((await exercise({match:'exact',reference:'stored',resolveAI})).values[1],'stored')
     assert.equal(requests,4)
+    assert.equal((await exercise({missing:true,reference:'reference',resolveAI})).values[1],'candidate')
+    assert.equal((await exercise({match:'fuzzy',reference:'stored',resolveAI})).values[1],'candidate')
+    assert.equal(requests,6)
+    assert.equal((await exercise({missing:true,reference:'reference'})).values[1],'reference')
     assert.equal((await exercise({match:'position',resolveAI:async()=>null})).values[1],'stored')
     assert.equal((await exercise({pure:true,missing:true,short:true,resolveAI:async q=>{
       assert.equal(q,'Second question?')

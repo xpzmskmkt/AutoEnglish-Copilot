@@ -12,7 +12,7 @@ function hashes(dir, names) {
 function inputs(src = path.join(root, 'src')) {
   return {
     source: hashes(src, fs.readdirSync(src).filter(name => name.endsWith('.js'))),
-    build: hashes(root, ['webview/TrayHost.cs','package.json','package-lock.json','scripts/build.cjs','scripts/manifest.cjs'])
+    build: hashes(root, ['webview/TrayHost.cs','webview/AutoEnglish.ico','scripts/icon.cjs','package.json','package-lock.json','scripts/build.cjs','scripts/manifest.cjs'])
   }
 }
 function outputs() {

@@ -5,7 +5,7 @@
 
 ## 开始使用
 
-1. 在发行页下载 `AutoEnglish-Copilot-v1.0.0-win64.zip`，完整解压到新的可写目录。无需安装 Node.js 或 Python。
+1. 在发行页下载 `AutoEnglish-Copilot-v1.0.1-win64.zip`，完整解压到新的可写目录。无需安装 Node.js 或 Python。
 2. 运行 `AutoEnglish.exe`。请保留同目录中的命令行和托盘程序。首次启动可以先查看引导和设置。
 3. 如需迁移旧数据，请先退出旧版，保留原目录，按[迁移说明](QUICKSTART.md)操作。关闭窗口后程序仍可能在托盘运行。
 
