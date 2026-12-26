@@ -100,6 +100,22 @@ async function run() {
       const html='<et-choice><li class="'+cls+'">A</li><li>B</li></et-choice><p class="key">A</p>'
       assert.equal((await controls(html,1)).status,'manual')
     }
+    await page.evaluate(()=>{
+      const doc=document.querySelector('iframe').contentDocument
+      doc.body.innerHTML='<et-blank><input readonly><input></et-blank><et-blank hidden><input></et-blank>'+
+        '<et-blank><span class="blank"><button>请选择</button></span></et-blank>'+
+        '<et-blank><input style="visibility:hidden"></et-blank>'+
+        '<div class="optionsPicker" style="position:fixed"><li><span>blue</span> sky</li></div>'
+    })
+    assert.equal(await type(0,'visible'),'verified')
+    assert.equal(await type(1,'blank'),'unavailable')
+    assert.equal(await type(2,'hidden'),'unavailable')
+    assert.deepEqual((await js(inspect(frame))).map(s=>s.cur),['visible','',''])
+    const picker=require('../src/blank-input').picker
+    const lookup='(()=>{'+frame+picker+'return !!optionFor("blue sky")})()'
+    assert.equal(await js(lookup),true)
+    await page.evaluate(()=>document.querySelector('iframe').contentDocument.querySelector('li').insertAdjacentHTML('afterend','<li>blue sky</li>'))
+    assert.equal(await js(lookup),false)
     console.log('Offline Edge iframe, re-render, editor, readonly and preservation OK')
   } finally { await browser.close() }
 }

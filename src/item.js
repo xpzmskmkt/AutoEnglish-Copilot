@@ -100,6 +100,8 @@ async function runItem(opts) {
       return {title:(doc.querySelector('h2,h1')||{}).textContent||'',acc:am?parseFloat(am[1]):null,
         hasSubmit:[...doc.querySelectorAll('button')].some(x=>x.textContent.trim()==='Submit'&&x.offsetParent!==null),
         hasReset:[...doc.querySelectorAll('button')].some(x=>x.textContent.trim()==='Reset'&&x.offsetParent!==null),
+        media:doc.querySelectorAll('audio,video').length,
+        material:!!doc.querySelector('et-wordbank,et-aside')&&!!t.trim(),
         areas:${require('./mixed-forms').visibleFields}(doc).length,ch:doc.querySelectorAll('et-choice').length,
         tof:doc.querySelectorAll('et-tof').length,bl:doc.querySelectorAll('span.blank').length,
         eb:doc.querySelectorAll('et-blank').length,mt:doc.querySelectorAll('et-matching').length,
@@ -108,30 +110,36 @@ async function runItem(opts) {
     };
     let r=read(d);
     // 主帧没有识别出任何题型时，探测嵌套 iframe（个别课件把题目再包一层）
-    if(!r.areas&&!r.ch&&!r.tof&&!r.bl&&!r.eb&&!r.mt&&!r.sl){
+    if(!r.tk&&!r.areas&&!r.ch&&!r.tof&&!r.bl&&!r.eb&&!r.mt&&!r.sl){
       r.nf=d.querySelectorAll('iframe').length;
-      for(const [nestedIndex,nf] of [...d.querySelectorAll('iframe')].slice(0,3).entries()){
+      for(const [nestedIndex,nf] of [...d.querySelectorAll('iframe')].entries()){
         try{const nd=nf.contentDocument;if(nd&&nd.body){const s=read(nd);
-          if(s.areas||s.ch||s.tof||s.bl||s.eb||s.mt||s.sl){r=Object.assign(s,{nested:true,nestedIndex,nestedSrc:String(nf.src||'').slice(-50)});break}}}catch(e){}
+          if(s.areas||s.ch||s.tof||s.bl||s.eb||s.mt||s.sl||s.tk){
+            r=Object.assign(s,{nested:true,nestedIndex});break
+          }
+          if(!r.media&&!r.hasSubmit&&(s.media||s.material))r=Object.assign(s,{nested:true,nestedIndex})}}catch(e){}
       }
     }
     return JSON.stringify(r)})()`;
   let info = {};
   // 最多约 35 秒；题面元素一旦识别到就提前结束。
   // 若一直只有标题、无任何题型元素，再补 3 次慢轮询确认稳定后才下「无题目」结论。
-  let stableZero = 0;
+  let stableZero = 0, previousLayout='' ;
   for (let i = 0; i < 14; i++) {
     if (i) await sleep(2500);
-    try { info = JSON.parse(await js(INFO_EXPR, 15000) || '{}'); } catch (e) { if (e.aborted) throw e; info = {}; }
+    try { info = JSON.parse(await js(INFO_EXPR, 15000) || '{}'); } catch (e) { if (e.aborted) throw e; out("INFO_READ_ERROR 页面读取失败，正在重试"); info = {}; }
     if (!info || !Object.hasOwn(info, 'acc')) info = {err:'no-body'};
     const empty = !info.areas && !info.ch && !info.tof && !info.bl && !info.eb && !info.mt && !info.sl && info.acc === null && !info.hasSubmit && !info.hasReset;
     const loaded = info.err !== 'no-body' && !empty;
     if (loaded) break;
     if (info.err !== 'no-body' && info.title) {
-      stableZero++;
+      const layout=JSON.stringify([info.title,info.etTags,info.media,info.nestedIndex,info.material])
+      stableZero=previousLayout===layout?stableZero+1:1
+      previousLayout=layout
       out('INFO_WAIT 第' + (i + 1) + '次只读到标题，未见题型元素' + (info.etTags ? '（et标签:' + info.etTags + '）' : ''));
       if (stableZero >= 4) { out('INFO_STABLE_ZERO 连续 4 次无题型元素，按无题目页处理'); break; }
     } else {
+      stableZero=0;previousLayout=''
       out('INFO_WAIT 第' + (i + 1) + '次读取内容为空，继续等待…');
     }
   }
@@ -158,6 +166,12 @@ async function runItem(opts) {
     } finally { c.close(); }
   };
 
+  const playPage=async()=>{
+    const reason=await require('./playback').monitor({js,frame:FRAME,rate,sleep,out,expected:info.media})
+    if(!reason)return null
+    await backToCat()
+    return {status:'incomplete',reason}
+  }
   if (info.err) { out('SKIP:no-body'); await shot('no_body'); await backToCat(); return { status: 'no_body' }; }
 
   const mixed = require('./mixed-forms');
@@ -165,7 +179,9 @@ async function runItem(opts) {
   const areaMode = mixed.policy(mode, info.areas);
   const answered = info.acc !== null && info.acc > 0;
   const suspiciousSubmit = !scored && !info.areas && (info.hasSubmit || info.hasReset);
-  const suspiciousEt = !scored && !info.areas && !!(info.etTags || '').trim() && info.acc === null;
+  const resourceOnly=(info.material||info.media)&&!info.nf&&
+    (info.etTags||'').split(',').filter(Boolean).every(t=>/^ET-(BREADCRUMB|TASK-TITLE|ITEM|BUTTON|WORDBANK|WORD|MY-WORDS|WORD-PRACTICE|WORD-EXPLANATION|ASIDE|AUDIO|VIDEO|DIRECTION|SCRIPT|ANCHOR)$/i.test(t))
+  const suspiciousEt = !resourceOnly && !scored && !info.areas && !!(info.etTags || '').trim() && info.acc === null;
   const incompleteArea = async () => {
     out('AREA_INCOMPLETE 问答框内容或数量发生变化，未提交');
     await backToCat();
@@ -387,6 +403,7 @@ async function runItem(opts) {
       await backToCat();
       return { status: 'writing' };
     }
+    if(resourceOnly&&!suspiciousSubmit)out('RESOURCE 学习资料页，完成状态以平台目录为准')
     if (suspiciousSubmit || suspiciousEt) {
       // 有 Submit（或页面里有一堆 et-* 自定义元素）却识别不出题型：
       // 结构特殊或尚未渲染完，记入重试队列而不是「无题目」
@@ -399,18 +416,9 @@ async function runItem(opts) {
     }
     // 真正的「无题目」页：纯视频/纯文本。有媒体就播放并等它结束，否则短停留
     const pd = Math.min(dwell, cfg.passiveDwellSeconds || 8);
-    const media = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.ceil(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
-    const maxDur = Math.max(0, ...media.filter(p => p.dur).map(p => p.dur));
-    if (maxDur > 0) {
-      out('PASSIVE_MEDIA 播放 ' + media.length + ' 个媒体（总时长 ' + maxDur + 's，' + ('倍速 ' + rate + 'x') + '）');
-      const deadline = Date.now() + require('./playback').waitMs(maxDur,rate);
-      while (Date.now() < deadline) {
-        await sleep(1500);
-        const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1)})})()`, 8000) || '{}');
-        if (!st.n || st.allDone) { out('MEDIA_DONE'); break; }
-        await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
-      }
-    } else {
+    const stopped=await playPage()
+    if(stopped)return stopped
+    if(!info.media){
       out('PASSIVE dwell=' + pd + ' (areas=' + info.areas + ')');
       await sleep(pd * 1000);
     }
@@ -429,23 +437,8 @@ async function runItem(opts) {
   }
   if (answered && info.hasSubmit) out('RESUME:saved acc=' + info.acc + ' but Submit still available -> re-fill and submit');
 
-  // ---- 自动播放音视频 ----
-  await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: 800, y: 120, button: 'left', clickCount: 1 }, 2000);
-  await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 800, y: 120, button: 'left', clickCount: 1 }, 2000);
-  await sleep(200);
-  const played = JSON.parse(await js(`(async()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);const out=[];for(const m of ms){m.muted=true;try{m.playbackRate=${rate}}catch(e){}try{await m.play();out.push({dur:Math.ceil(m.duration)})}catch(e){out.push({err:e.name})}}return JSON.stringify(out)})()`, 20000) || '[]');
-  const maxDur = Math.max(0, ...played.filter(p => p.dur).map(p => p.dur));
-  out('PLAY ' + JSON.stringify(played));
-  if (maxDur > 0) {
-    out('MEDIA_WAIT 等待 ' + Math.ceil(maxDur / rate) + 's（' + ('倍速 ' + rate + 'x') + '）');
-    const deadline = Date.now() + require('./playback').waitMs(maxDur,rate);
-    while (Date.now() < deadline) {
-      await sleep(1500);
-      const st = JSON.parse(await js(`(()=>{${FRAME}const ms=[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0);return JSON.stringify({n:ms.length,allDone:ms.every(m=>m.ended||m.currentTime>=m.duration-1),list:ms.map(m=>Math.round(m.currentTime))})})()`, 8000) || '{}');
-      if (!st.n || st.allDone) { out('MEDIA ' + JSON.stringify(st.list || [])); break; }
-      await js(`(()=>{${FRAME}[...d.querySelectorAll('audio,video')].filter(m=>Number.isFinite(m.duration)&&m.duration>0).forEach(m=>{try{m.playbackRate=${rate}}catch(e){};if(m.paused)m.play().catch(()=>{})})})()`, 8000);
-    }
-  }
+  const stoppedMedia=await playPage()
+  if(stoppedMedia)return stoppedMedia
 
   const frameOffset = `const fr={left:0,top:0};
     for(let el=f;el;el=el.ownerDocument.defaultView.frameElement){
@@ -460,12 +453,13 @@ async function runItem(opts) {
   let ratioPlan=null;
   const aiChecks=[];
   const bmeta = await js(blanks.inspect(FRAME), 8000) || [];
-  const expectedCount = Math.max(info.eb || 0, info.bl || 0, bmeta.length);
+  const expectedCount = bmeta.length || ((info.eb || info.bl) ? 1 : 0);
   const written = new Map();
   const typeBlank = async (index, text) => {
     const result = await blanks.fill({ frame: FRAME, js, sleep, index, text });
     if (result === 'verified' || result === 'mismatch') written.set(index, blanks.normalize(text));
-    out('BLANK ' + (index + 1) + ' ' + result);
+    const hints={'unavailable':'无可编辑控件','focus-changed':'焦点改变或控件已刷新','mismatch':'写入后回读不一致','input-rejected':'编辑器拒绝输入','missing':'未找到空位'}
+    out('BLANK ' + (index + 1) + ' ' + result + (hints[result]?' · '+hints[result]:''));
     return result;
   };
   // 答案文字浮在空上会挡住点击，读到 key 后禁用它
@@ -525,8 +519,8 @@ async function runItem(opts) {
       if (curv || !nb(key)) continue;
       if (bmeta[i - 1].editable) continue;
       const hit = bank.find(b => nb(b.txt) === nb(key));
-      if (!hit) { out('BANK ' + i + ' NO_MATCH ' + JSON.stringify(key)); continue; }
-        const idx = hit.i;
+      if (!hit) { out('BANK ' + i + ' NO_MATCH'); continue; }
+
         for (let a = 0; a < 4; a++) {
           // 收起可能残留的选项面板
           await c.cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
@@ -539,14 +533,26 @@ async function runItem(opts) {
           await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rc.x, y: rc.y, button: 'left', clickCount: 1 }, 2500);
           await sleep(450);
           // 立即在可见选项面板里点匹配项；面板结构特殊时退回 et-options li 直点
-          const pk = await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'nopicker';const t=${JSON.stringify(nb(key))};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'nooption';o.click();return 'ok'})()`, 8000);
-          if (pk !== 'ok') {
-            const orc = JSON.parse(await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'null';const t=${JSON.stringify(nb(key))};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'null';const r=o.getBoundingClientRect();${frameOffset}return JSON.stringify({x:r.left+fr.left+r.width/2,y:r.top+fr.top+r.height/2})})()`, 8000) || 'null');
+          const pk = await js(`(()=>{${FRAME}${blanks.picker}
+            const o=optionFor(${JSON.stringify(nb(key))})
+            if(!o)return menus.length?'ambiguous':'absent'
+            if(${a}===0){o.click();return 'ok'}
+            return 'pointer'
+          })()`,8000)
+          if(pk==='pointer'||pk==='absent'){
+            const orc = pk==='pointer' && await js(`(()=>{${FRAME}${blanks.picker}
+              const o=optionFor(${JSON.stringify(nb(key))});if(!o)return null
+              const r=o.getBoundingClientRect();${frameOffset}
+              return {x:r.left+fr.left+r.width/2,y:r.top+fr.top+r.height/2}
+            })()`,8000)
             if (orc) {
               await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: orc.x, y: orc.y, button: 'left', clickCount: 1 }, 2000);
               await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: orc.x, y: orc.y, button: 'left', clickCount: 1 }, 2000);
-            } else {
-              await js(`(()=>{${FRAME}const li=[...d.querySelectorAll('et-options li')][${idx}];if(li)li.click()})()`, 8000);
+            } else if(pk==='absent'){
+              await js(`(()=>{${FRAME}${blanks.picker}
+                const matches=[...d.querySelectorAll('et-options li')].filter(li=>optionText(li)===${JSON.stringify(nb(key))})
+                if(matches.length===1)matches[0].click()
+              })()`,8000)
             }
           }
           await sleep(400);
@@ -555,7 +561,7 @@ async function runItem(opts) {
         }
       const ok = Boolean(curv && nb(curv) === nb(key));
       if (ok) written.set(i - 1, hit.txt);
-      out('BANK ' + i + ' ' + JSON.stringify(curv) + ' ' + (ok ? 'OK' : 'MISMATCH'));
+      out('BANK ' + i + (ok ? ' OK' : ' MISMATCH · 选词后回读不一致'));
     }
   }
 
@@ -669,7 +675,7 @@ async function runItem(opts) {
       await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await sleep(450);
-      const choices = JSON.parse(await js(`(()=>{${FRAME}const p=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!p)return '[]';const lv=[...p.querySelectorAll('*')].filter(e=>e.children.length===0&&e.textContent.trim());const out=[];for(const e of lv){const t=e.textContent.trim();if(!out.includes(t))out.push(t)}return JSON.stringify(out)})()`, 8000) || '[]');
+      const choices=await js(`(()=>{${FRAME}${blanks.picker}return menu?entries(menu).map(e=>e.textContent.trim()):[]})()`,8000)||[]
       if (!choices.length) {
         const fresh = await js(blanks.inspect(FRAME), 8000);
         const field = fresh?.[m.i - 1];
@@ -732,14 +738,16 @@ async function runItem(opts) {
       if(opts.resolveAI && !pools.get(m.i)?.length)out('AI 未调用：未读取到可选答案，请检查题目控件');
       plan.push({ i: m.i, key: m.key, ai:fromAI,sourcePrompt, mode: 'pick', opt: best.opt, s: +best.s.toFixed(2) });
     }
+    const nbOption=v=>String(v).trim().toLowerCase().split(/\s+/).join(" ")
     async function aiChecksForPicker(p){
       if(!p.sourcePrompt||p.sourcePrompt!==await blankPrompt(p.i))return false
       const live=await js(blanks.inspect(FRAME),8000)
       if(live?.length!==bmeta.length||live[p.i-1]?.cur)return false
       return js(`(()=>{${FRAME}
-        const root=${bankPools.has(p.i)}?d.querySelector('et-options'):[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null)
+        ${blanks.picker}
+        const root=${bankPools.has(p.i)}?d.querySelector('et-options'):menu
         if(!root)return false
-        const texts=[...root.querySelectorAll(${bankPools.has(p.i)?"'li'":"'*'"})].filter(e=>${bankPools.has(p.i)}||!e.children.length).map(e=>e.textContent.trim()).filter(Boolean)
+        const texts=(${bankPools.has(p.i)}?[...root.querySelectorAll('li')]:entries(root)).map(e=>e.textContent.trim()).filter(Boolean)
         return JSON.stringify(texts)===${JSON.stringify(JSON.stringify(pools.get(p.i)))}
       })()`,5000)
     }
@@ -748,7 +756,7 @@ async function runItem(opts) {
     if (bad.length) { out('MAP_FAIL 未匹配的空位：' + bad.map(p=>p.i).join(',')); await shot('map_fail'); await backToCat(); return { status: 'map_fail' }; }
 
     for (const p of plan) {
-      if (p.mode === 'keep') { out('FILL ' + p.i + ' kept ' + JSON.stringify(p.cur)); continue; }
+      if (p.mode === 'keep') { out('FILL ' + p.i + ' kept'); continue; }
       if (p.mode === 'type') {
         const result=await typeBlank(p.i - 1, p.key);
         if(p.ai && result!=='verified'){await backToCat();return {status:'incomplete'};}
@@ -780,11 +788,11 @@ async function runItem(opts) {
               hits[0].click();return true;
             })()`,8000)
             if(!clicked){await backToCat();return {status:'manual'}}
-          }else await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'nopicker';const t=${JSON.stringify(String(p.opt).toLowerCase())};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'nooption';o.click();return 'ok'})()`, 8000);
+          }else await js(`(()=>{${FRAME}${blanks.picker}const o=optionFor(${JSON.stringify(nbOption(p.opt))});if(!o)return 'nooption';o.click();return 'ok'})()`, 8000);
           await sleep(350);
           now = await js(`(()=>{${BLANK_FRAME}return slots[${p.i - 1}]?.value() || ''})()`, 8000);
           if (now && now.toLowerCase() === String(p.opt).toLowerCase()) break;
-          const orc = JSON.parse(await js(`(()=>{${FRAME}const pn=[...d.querySelectorAll('.optionsPicker')].find(e=>e.offsetParent!==null);if(!pn)return 'null';const t=${JSON.stringify(String(p.opt).toLowerCase())};const o=[...pn.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim().toLowerCase().replace(/\\s+/g,' ')===t);if(!o)return 'null';const r=o.getBoundingClientRect();${frameOffset}return JSON.stringify({x:r.left+fr.left+r.width/2,y:r.top+fr.top+r.height/2})})()`, 8000) || 'null');
+          const orc = JSON.parse(await js(`(()=>{${FRAME}${blanks.picker}const o=optionFor(${JSON.stringify(nbOption(p.opt))});if(!o)return 'null';const r=o.getBoundingClientRect();${frameOffset}return JSON.stringify({x:r.left+fr.left+r.width/2,y:r.top+fr.top+r.height/2})})()`, 8000) || 'null');
           if (orc) {
             await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: orc.x, y: orc.y, button: 'left', clickCount: 1 }, 2000);
             await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: orc.x, y: orc.y, button: 'left', clickCount: 1 }, 2000);
@@ -800,7 +808,7 @@ async function runItem(opts) {
         await c.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
         if(p.ai&&now!==p.opt){await backToCat();return {status:'incomplete'}}
         const okFill = now && now.toLowerCase() === String(p.opt).toLowerCase() ? 'OK' : 'MISMATCH';
-        out('FILL ' + p.i + ' ' + JSON.stringify(p.opt) + ' => ' + JSON.stringify(now) + ' ' + okFill);
+        out('FILL ' + p.i + ' ' + okFill);
       }
     }
   }

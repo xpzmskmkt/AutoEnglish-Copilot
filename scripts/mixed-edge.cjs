@@ -20,11 +20,8 @@ async function run() {
     const playback=require('../src/playback')
     assert.equal(playback.waitMs(240,1),270000)
     assert.equal(playback.normalize(16),1)
-    const mediaHandlers=source.split('\n').filter(s=>s.includes('const ms=')&&s.includes('m.playbackRate='))
-    assert.equal(mediaHandlers.length,2)
-    for(const line of mediaHandlers){
       for(const rate of playback.speeds){
-        const expr=line.split('`')[1].replace('${FRAME}','const d=document;').replace('${rate}',String(rate))
+        const expr='('+playback.start+')(document,'+rate+')'
         const actual=await page.evaluate(async code=>{
           document.querySelectorAll('audio,video').forEach(m=>m.remove())
           const media=['audio','video'].map(tag=>{
@@ -39,7 +36,6 @@ async function run() {
         },expr)
         assert.deepEqual(actual,[rate,rate])
       }
-    }
     await page.setContent('<iframe></iframe>')
     const frame = 'const d=document.querySelector("iframe").contentDocument;'
     async function exercise({ layout, resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
@@ -238,6 +234,14 @@ async function regression(page) {
     },tag)
     const frame=await run(detect+'return FRAME')
     assert.equal(await page.evaluate('(()=>{'+frame+'return !!d.getElementById("target")})()'),true,tag)
+  }
+  for(const tag of ['audio','et-talk']){
+    await page.evaluate(tag=>{
+      const host=document.querySelector('iframe').contentDocument
+      host.body.innerHTML='<iframe></iframe>'.repeat(4)
+      host.querySelectorAll('iframe')[3].contentDocument.body.innerHTML='<'+tag+'></'+tag+'>'
+    },tag)
+    assert.equal((await run(detect+'return info')).nestedIndex,3)
   }
   for (const opt of ['','blue']) {
     await page.setContent('<et-options><li>'+opt+'</li></et-options><et-choice><li class="key" onclick="this.classList.add(\'chosen\')">x</li></et-choice><et-tof><div class="controls"><span class="key" onclick="this.classList.add(\'chosen\')">y</span></div></et-tof>')

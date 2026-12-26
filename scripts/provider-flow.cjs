@@ -113,7 +113,7 @@ test('a running batch keeps its original service, key and ledger after selection
   const calls=[]
   t.mock.method(global,'fetch',async(url,options)=>{
     calls.push([url,options.headers.Authorization])
-    assert.equal(JSON.parse(options.body).response_format.type,'json_object')
+    assert.equal(JSON.parse(options.body).response_format?.type,url.includes('dashscope')?undefined:'json_object')
     return jsonResponse({choices:[{finish_reason:'stop',message:{content:JSON.stringify({answer:'blue'})}}],
       usage:{prompt_tokens:100,completion_tokens:10,prompt_tokens_details:{cached_tokens:20}}})
   })

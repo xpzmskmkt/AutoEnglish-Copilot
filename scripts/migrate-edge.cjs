@@ -46,7 +46,13 @@ async function run(){
     const rejected=await page.evaluate(async()=> (await fetch('/api/flash',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json())
     assert.match(rejected.error,/确认/)
     assert.equal(await page.inputValue('#aiProvider'),'deepseek')
-    assert.ok((await page.textContent('#reserveHint')).includes('¥1.00 预留额度，每次预留 ¥0.02'))
+    assert.ok((await page.textContent('#reserveHint')).includes('¥5.00 预留额度，每次预留 ¥0.02'))
+    assert.equal(await page.inputValue('#dailyLimit'),'5')
+    for(const value of ['3.25','5']){
+      await page.fill('#dailyLimit',value)
+      await page.click('#saveLimit')
+      await page.waitForFunction(v=>document.querySelector('#budgetStatus').textContent.includes('已保存')&&document.querySelector('#reserveHint').textContent.includes('¥'+Number(v).toFixed(2)),value)
+    }
     let sends=0
     await page.route(url+'/api/flash',async route=>{
       sends++
@@ -74,7 +80,7 @@ async function run(){
       assert.equal(await page.inputValue('#saveKey'),'')
       assert.equal(await page.isChecked('#flashConsent'),false)
       assert.ok((await page.textContent('#aiStats')).includes(id==='openai'?'$':'¥'))
-      assert.ok((await page.textContent('#reserveHint')).includes(id==='openai'?'$0.100 预留额度，每次预留 $0.002':'¥1.00 预留额度，每次预留 ¥0.02'))
+      assert.ok((await page.textContent('#reserveHint')).includes(id==='openai'?'$0.500 预留额度，每次预留 $0.002':'¥5.00 预留额度，每次预留 ¥0.02'))
       assert.match(await page.textContent('#providerHint'),id==='openai'?/中国大陆不可用/:/北京/)
     }
     await page.selectOption('#aiProvider','deepseek')

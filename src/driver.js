@@ -362,12 +362,13 @@ async function runBatchImpl(opts) {
           setState({ index: state.items.length });
           break;
         }
-        const txt = STATUS_TEXT[r.status] || String(r.status);
+        const mediaReasons={media_timeout:'媒体等待超时，未确认播放结束',media_load:'媒体未就绪',media_changed:'媒体数量发生变化',media_blocked:'浏览器阻止自动播放',media_error:'播放器报错'}
+        const txt = mediaReasons[r.reason] || STATUS_TEXT[r.status] || String(r.status);
         const sec = Math.round((Date.now() - t1) / 1000);
         // v1.9 错误分级：失败类结果按 error 级别记录，界面红色高亮
         log('   结果：' + txt + (r.acc != null ? '，正确率 ' + r.acc + '%' : '') + '，用时 ' + sec + 's', BAD.has(r.status) ? 'error' : 'info');
         const finished = Date.now();
-        catalog.markDone(it.sco, { trustedQA:!!opts.resolveAI && mode==='both', status: r.status, acc: r.acc, name: it.name }, finished);
+        catalog.markDone(it.sco, { trustedQA:!!opts.resolveAI && mode==='both', status: r.status, reason: r.reason, acc: r.acc, name: it.name }, finished);
         if (!checkpoint.finish(it.sco, checkpointId)) throw Error('中断记录已变化，请核对目录');
         tally[r.status] = (tally[r.status] || 0) + 1;
         dayCount = bumpDay(finished);

@@ -332,7 +332,7 @@ ${require('./library-style')}
 <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"/></svg>设置</button>
 
 <button data-page="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>关于</button>
-    <div id="ver">v1.0.2</div>
+    <div id="ver">v1.0.3</div>
   </nav>
   <main>
     <div class="top"><h1 id="title">学习概览</h1>
@@ -592,6 +592,15 @@ ${require('./library-style')}
       <section class="sect" id="flash">
         <h3>AI 设置中心</h3>
         ${require('./provider-picker').markup}
+        <div style="margin:14px 0;padding:14px;border:1px solid #87b8ed;border-radius:12px;background:rgba(50,140,245,.06)">
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <label for="dailyLimit" style="font-weight:600">每日 AI 预算上限 <span id="budgetCurrency"></span></label>
+            <input id="dailyLimit" type="number" required style="width:110px;font-size:16px">
+            <button id="saveLimit" class="btn btn-primary" disabled>保存上限</button>
+          </div>
+          <p class="hint" role="status" id="budgetStatus"></p>
+          <p class="hint">手动与自动调用共用。按本地预留和已知费用估算控制，单次请求可能超出剩余额度，以服务商账单为准。</p>
+        </div>
         <p class="hint">可选功能。保存不会联网或开启 AI。每家服务商单独保存密钥并统计费用，同一服务商的密钥由本目录所有课程共用，由当前 Windows 用户加密保存。</p>
         <label for="saveKey" id="keyState">正在读取密钥状态…</label>
         <input type="password" id="saveKey" autocomplete="new-password" spellcheck="false" maxlength="200" placeholder="输入要保存的 API Key">
@@ -1121,7 +1130,12 @@ ${require('./library-style')}
     $('deleteAI').disabled=true;
     $('keyState').textContent=$('aiStats').textContent='读取中…';
     $('trustService').textContent=$('manualService').textContent=$('runService').textContent=service.label;
-    $('reserveHint').textContent=$('runReserve').textContent='本服务商手动与自动共享每日 '+amount(100)+' 预留额度，每次预留 '+amount(2)+'。';
+    $('budgetCurrency').textContent=service.symbol;
+    $('dailyLimit').value='';
+    $('dailyLimit').min=service.id==='openai'?'0.002':'0.02';
+    $('dailyLimit').step=service.id==='openai'?'0.001':'0.01';
+    $('saveLimit').disabled=true;
+    $('budgetStatus').textContent=$('reserveHint').textContent=$('runReserve').textContent='正在读取预算…';
     resetConsent();
     $('trustDefault').checked=false;
     try{$('trustDefault').checked=!!prefs&&localStorage.getItem(trustPref())==='1';}catch(e){}
@@ -1139,7 +1153,8 @@ ${require('./library-style')}
       $('saveAI').disabled=$('deleteAI').disabled=$('refreshAI').disabled=$('aiProvider').disabled=true;
     }else if($('saveAI').disabled)return;
     var seq=++aiSeq;
-    var state=await post('/api/ai-'+action,{provider:service.id,key:key});
+    $('saveLimit').disabled=true;
+    var state=await post('/api/ai-'+action,action==='limit'?{provider:service.id,limit:key}:{provider:service.id,key:key});
     if(action!=='status'){
       $('saveAI').disabled=$('refreshAI').disabled=$('aiProvider').disabled=false;
       $('deleteAI').disabled=!savedAI;
@@ -1159,10 +1174,18 @@ ${require('./library-style')}
     $('deleteAI').disabled=!savedAI&&!state.locked;
     $('flashKey').placeholder=$('runKey').placeholder=savedAI?'已保存，可留空':'请填写 API Key';
     var s=state.stats;
+    $('saveLimit').disabled=!s;
+    $('dailyLimit').value=s?s.limit/(service.id==='openai'?1000:100):'';
+    $('budgetStatus').textContent=s?(action==='limit'?'已保存 · ':'')+'今日已预留 '+amount(s.spent)+' / '+amount(s.limit)+' · '+(service.id==='qwen'?'深度思考':'思考等级 High'):'无法读取预算';
+    $('reserveHint').textContent=$('runReserve').textContent=s?'本服务商手动与自动共享每日 '+amount(s.limit)+' 预留额度，每次预留 '+amount(2)+'。':'无法读取预算。';
     $('aiStats').textContent=s?usageLine('今日',s.today)+'\\n'+usageLine('累计',s.total)+
-      '\\n今日已预留 '+amount(s.spent)+' / '+amount(100):'无法读取费用记录';
+      '\\n今日已预留 '+amount(s.spent)+' / '+amount(s.limit):'无法读取费用记录';
     if(action!=='status')resetConsent();
   }
+  $('saveLimit').onclick=function(){
+    if(!$('dailyLimit').reportValidity())return;
+    updateAI('limit',Math.round($('dailyLimit').valueAsNumber*(service.id==='openai'?1000:100)));
+  };
   $('refreshAI').onclick=function(){updateAI('status');};
   $('saveAI').onclick=function(){
     var key=$('saveKey').value.trim();

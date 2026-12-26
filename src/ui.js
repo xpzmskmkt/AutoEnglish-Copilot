@@ -350,9 +350,9 @@ async function handle(req, res) {
         let ai
         try{ai=require('./ai-store').local(body?.provider)}
         catch{return json(res,{ok:false,error:'不支持此 AI 服务商'},400)}
-        if(['ai-status','ai-save','ai-delete'].includes(name)){
+        if(['ai-status','ai-save','ai-delete','ai-limit'].includes(name)){
           if(busy && name!=='ai-status')return json(res,{ok:false,error:'请先停止当前任务'},409)
-          return json(res,ai.manage(name,body))
+          return json(res,name==='ai-limit'?await ai.lock(()=>ai.manage(name,body)):ai.manage(name,body))
         }
         try{
           if(name==='flash'&&body?.consent===true)body.key=ai.resolve(body.key,body.useSaved)

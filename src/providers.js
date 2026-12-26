@@ -24,11 +24,11 @@ function buildRequest(id, instruction, text, automatic) {
   const p = provider(id);
   const messages = [{ role: 'system', content: instruction }, { role: 'user', content: text }];
   const body = p.id === 'deepseek'
-    ? { model: p.model, messages, thinking: { type: 'disabled' }, max_tokens: 1024 }
+    ? { model: p.model, messages, thinking: { type: 'enabled' }, reasoning_effort: 'high', max_tokens: 8192 }
     : p.id === 'qwen'
-      ? { model: p.model, messages, enable_thinking: false, max_tokens: 1024 }
-      : { model: p.model, messages, reasoning_effort: 'none', max_completion_tokens: 1024, store: false };
-  if (automatic) body.response_format = { type: 'json_object' };
+      ? { model: p.model, messages, enable_thinking: true, thinking_budget: 6144, max_tokens: 8192 }
+      : { model: p.model, messages, reasoning_effort: 'high', max_completion_tokens: 8192, store: false };
+  if (automatic && p.id!=='qwen') body.response_format = { type: 'json_object' };
   return { url: p.url, body };
 }
 

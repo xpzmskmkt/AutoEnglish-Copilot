@@ -51,20 +51,20 @@ test('malformed provider ids throw across exports', () => {
 
 test('buildRequest payload isolation and automatic flag', () => {
   const messages = [{ role: 'system', content: 'inst' }, { role: 'user', content: 'hi' }];
-  assert.deepEqual(buildRequest(undefined, 'inst', 'hi', false), { url: ALLOWLIST.deepseek, body: { model: 'deepseek-flash', messages, thinking: { type: 'disabled' }, max_tokens: 1024 } });
-  assert.deepEqual(buildRequest('qwen', 'inst', 'hi', false), { url: ALLOWLIST.qwen, body: { model: 'qwen-flash', messages, enable_thinking: false, max_tokens: 1024 } });
-  assert.deepEqual(buildRequest('openai', 'inst', 'hi', false), { url: ALLOWLIST.openai, body: { model: 'gpt-6-luna', messages, reasoning_effort: 'none', max_completion_tokens: 1024, store: false } });
+  assert.deepEqual(buildRequest(undefined, 'inst', 'hi', false), { url: ALLOWLIST.deepseek, body: { model: 'deepseek-flash', messages, thinking: { type: 'enabled' }, reasoning_effort: 'high', max_tokens: 8192 } });
+  assert.deepEqual(buildRequest('qwen', 'inst', 'hi', false), { url: ALLOWLIST.qwen, body: { model: 'qwen-flash', messages, enable_thinking: true, thinking_budget: 6144, max_tokens: 8192 } });
+  assert.deepEqual(buildRequest('openai', 'inst', 'hi', false), { url: ALLOWLIST.openai, body: { model: 'gpt-6-luna', messages, reasoning_effort: 'high', max_completion_tokens: 8192, store: false } });
   for (const id of Object.keys(ALLOWLIST)) {
     assert.ok(!('response_format' in buildRequest(id, 'inst', 'hi', false).body));
-    assert.deepEqual(buildRequest(id, 'inst', 'hi', true).body.response_format, { type: 'json_object' });
+    assert.deepEqual(buildRequest(id, 'inst', 'hi', true).body.response_format, id==='qwen'?undefined:{ type: 'json_object' });
   }
   const r1 = buildRequest('deepseek', 'a', 'b', true);
   r1.body.messages.push({ role: 'assistant', content: 'x' });
-  r1.body.thinking.type = 'enabled';
+  r1.body.thinking.type = 'disabled';
   r1.body.response_format.type = 'text';
   const r2 = buildRequest('deepseek', 'a', 'b', true);
   assert.strictEqual(r2.body.messages.length, 2);
-  assert.strictEqual(r2.body.thinking.type, 'disabled');
+  assert.strictEqual(r2.body.thinking.type, 'enabled');
   assert.strictEqual(r2.body.response_format.type, 'json_object');
 });
 

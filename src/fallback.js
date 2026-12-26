@@ -7,7 +7,7 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
   const service=require('./providers').provider(id)
   if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{12,200}$/.test(key)) return null
   const cache = new Map()
-  let disabled = false
+  let disabled = ''
   return async function resolve(question, options = [], shortAnswer=false) {
     abort.check()
     const skip=reason=>{report(service.label+' 未发送请求：'+reason);return null}
@@ -19,7 +19,7 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
     const text = JSON.stringify({question:question.trim(),options})
     if (Buffer.byteLength(text)>4000 || /https?:\/\/|@|[0-9]{9,}|sk-[a-z0-9_-]{10,}/i.test(text) || text.includes(key)) return skip('内容过长或触发隐私保护')
     if (cache.has(text)) return cache.get(text)
-    if (disabled) return skip('本轮调用已暂停')
+    if (disabled) return skip('本轮调用已暂停，'+disabled)
     const pending = (async()=>{
       report('答案缺失或不匹配，正在请求 '+service.label)
       const control = new AbortController()
@@ -30,12 +30,13 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
       } catch { result=null } finally { clearInterval(timer) }
       abort.check()
       if (!result?.ok) {
+        const reason=typeof result?.error==='string'&&!result.error.includes(key)?result.error:'请求失败'
         if(result?.retryable===true){
-          report(service.label+' 本题请求失败，保留待处理，下一道不同题目仍可调用。')
+          report(service.label+' '+reason+'，保留待处理，下一道不同题目仍可调用。')
           return null
         }
-        disabled = true
-        report(service.label+' 调用失败或额度不足，本轮停止请求，未解决的题目保留待处理。')
+        disabled = reason
+        report(service.label+' '+reason+'，本轮停止请求，未解决的题目保留待处理。')
         return null
       }
       const answer = parseReply(result.answer,options)

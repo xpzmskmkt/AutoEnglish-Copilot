@@ -25,4 +25,9 @@ function settle(state,date,usage,id){
     row.units+=Math.round(amount*1e8)
   }
 }
-module.exports={estimate,reserve,settle,empty}
+function dailyLimit(state){
+  const limit=state?.limit===undefined?500:state.limit
+  if(!Number.isSafeInteger(limit)||limit<2)throw Error('Invalid budget')
+  return limit
+}
+module.exports={dailyLimit,estimate,reserve,settle,empty}
