@@ -14,6 +14,9 @@ function nextAttempt(previous, note, now = Date.now()) {
   const prior = Number(previous?.tries)
   const tries = recordDay(previous) === today && Number.isSafeInteger(prior) && prior > 0 ? prior : 0
   const result = { ...note, at:new Date(now).toISOString(), day:today, tries:tries+(note.status === 'subjective_skip' ? 0 : 1) }
+  if(recordDay(previous)===today && (previous?.aiRetryUsed ||
+     (tries>=3 && note.trustedQA===true))) result.aiRetryUsed=true
+  delete result.trustedQA
   const priorScore = previous?.acc ?? previous?.lastScore
   if (validScore(priorScore)) {
     result.lastScore = priorScore
@@ -22,11 +25,12 @@ function nextAttempt(previous, note, now = Date.now()) {
   return result
 }
 
-function skip(note, mode, now = Date.now()) {
+function skip(note, mode, now = Date.now(), trustedQA=false) {
   if (!note) return false
   const status = note.localStatus || note.status
   if (status === 'subjective_skip' && mode !== 'both') return true
   if (recordDay(note) !== day(now)) return false
+  if(status==='need_answer' && mode==='both' && trustedQA===true && !note.aiRetryUsed)return false
   return ['manual','writing'].includes(status) || Number(note.tries) >= 3
 }
 

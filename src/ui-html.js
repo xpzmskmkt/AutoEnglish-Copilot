@@ -332,7 +332,7 @@ ${require('./library-style')}
 <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"/></svg>设置</button>
 
 <button data-page="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>关于</button>
-    <div id="ver">v1.0.1</div>
+    <div id="ver">v1.0.2</div>
   </nav>
   <main>
     <div class="top"><h1 id="title">学习概览</h1>
@@ -514,7 +514,7 @@ ${require('./library-style')}
           <span class="radio"><i></i></span>
           <span>
             <span class="mt">主客观都做<span class="tag-sel" hidden>已选</span></span>
-            <span class="md">问答题按答案库或平台答案作答</span>
+            <span class="md">本轮信任 AI 时，问答题缺答案或不匹配会自动请求 AI</span>
           </span>
         </button>
         <button class="mode" data-mode="objective" aria-pressed="false">

@@ -30,6 +30,40 @@ test('failed API disables further paid requests for this run',async()=>{
   assert.equal(await resolve('Question two'),null)
   assert.equal(calls,1)
 })
+test('transient retryable failure allows next question without repeating same, unknown failure stays fatal',async()=>{
+  const seen=[]
+  const replies=[{ok:false,retryable:true},{ok:true,answer:'{"answer":"blue"}'},{ok:false}]
+  const resolve=createFallback(key,async body=>{
+    seen.push(JSON.parse(body.text).question)
+    return replies[seen.length-1]
+  })
+  const opts=['red','blue']
+  assert.equal(await resolve('Question one',opts),null)
+  assert.equal(await resolve('Question one',opts),null)
+  assert.equal(seen.length,1)
+  assert.equal(await resolve('Question two',opts),'blue')
+  assert.equal(await resolve('Question three',opts),null)
+  assert.equal(await resolve('Question four',opts),null)
+  assert.deepEqual(seen,['Question one','Question two','Question three'])
+})
+test('HTTP transient failures allow the next distinct question, auth and quota pause requests',async t=>{
+  const {createFlash,request}=require('../src/flash')
+  for(const code of [503,408,401,429]){
+    let calls=0,ledger=null
+    const fetchStub=t.mock.method(global,'fetch',async()=>{
+      calls++
+      return calls===1?{ok:false,status:code}:{ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'{"answer":"OK"}'}}]})}
+    })
+    const ask=createFlash({load:()=>ledger,save:x=>ledger=x,send:request,day:()=>'2026-12-01'})
+    const resolve=createFallback(key,ask)
+    assert.equal(await resolve('Why?',[],true),null)
+    assert.equal(await resolve('Why?',[],true),null)
+    const transient=code===503||code===408
+    assert.equal(await resolve('How?',[],true),transient?'OK':null)
+    assert.equal(calls,transient?2:1)
+    fetchStub.mock.restore()
+  }
+})
 test('stop cancels pending request before returning an answer',async()=>{
   const resolve=createFallback(key,({signal})=>new Promise(done=>{
     signal.addEventListener('abort',()=>done({ok:false}))

@@ -3,6 +3,17 @@ const assert = require('node:assert/strict')
 const {day,recordDay,nextAttempt,skip,reconcile} = require('../src/progress-state')
 const before = Date.parse('2026-12-15T15:59:59Z')
 const midnight = before + 1000
+test('one extra trusted short-answer attempt after ordinary limit',()=>{
+  const note={status:'need_answer',tries:3,day:day(before)}
+  assert.ok(skip(note,'both',before))
+  assert.ok(skip(note,'objective',before,true))
+  assert.ok(skip({...note,status:'manual'},'both',before,true))
+  assert.equal(skip(note,'both',before,true),false)
+  const retried=nextAttempt(note,{status:'need_answer',trustedQA:true},before)
+  assert.equal(retried.tries,4)
+  assert.ok(skip(retried,'both',before,true))
+  assert.equal(skip(retried,'both',midnight,true),false)
+})
 test('Beijing day changes at midnight, not 08:00',()=>{
   assert.equal(day(before),'2026-12-15')
   assert.equal(day(midnight),'2026-12-16')

@@ -305,7 +305,7 @@ async function runBatchImpl(opts) {
     return 1;
   }
   const done = catalog.readDone();
-  const q = catalog.buildQueue(rows, units, done, mode);
+  const q = catalog.buildQueue(rows, units, done, mode, !!opts.resolveAI);
   log('本次待处理 ' + q.items.length + ' 项');
   setState({ phase: 'running', total: q.items.length });
 
@@ -367,7 +367,7 @@ async function runBatchImpl(opts) {
         // v1.9 错误分级：失败类结果按 error 级别记录，界面红色高亮
         log('   结果：' + txt + (r.acc != null ? '，正确率 ' + r.acc + '%' : '') + '，用时 ' + sec + 's', BAD.has(r.status) ? 'error' : 'info');
         const finished = Date.now();
-        catalog.markDone(it.sco, { status: r.status, acc: r.acc, name: it.name }, finished);
+        catalog.markDone(it.sco, { trustedQA:!!opts.resolveAI && mode==='both', status: r.status, acc: r.acc, name: it.name }, finished);
         if (!checkpoint.finish(it.sco, checkpointId)) throw Error('中断记录已变化，请核对目录');
         tally[r.status] = (tally[r.status] || 0) + 1;
         dayCount = bumpDay(finished);

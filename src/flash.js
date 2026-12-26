@@ -31,7 +31,7 @@ function createFlash({load,save,send,day,track=false,id,lock=fn=>fn()}) {
       return {ok:true,answer,spent}
     } catch(e) {
       if(e instanceof Truncated)return {ok:false,spent,error:'回答达到长度上限，内容不完整。请勿直接采用，重试可能再次计费。',partial:!body.automatic&&e.partial&&!e.partial.includes(key)?e.partial:''}
-      return {ok:false,error:'请求未成功，请检查密钥、账户余额和网络。已计入本地预估额度。',spent} }
+      return {ok:false,retryable:e?.retryable===true||['TypeError','TimeoutError'].includes(e?.name),error:'请求未成功，请检查密钥、账户余额和网络。已计入本地预估额度。',spent} }
     finally {
       if(track&&cost.estimate(usage,id)!==null){
         // Reload after await so simultaneous requests and midnight rollover are preserved.
@@ -61,7 +61,10 @@ async function request(key,text,automatic=false,signal,onUsage,id) {
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
     body:JSON.stringify(body)
   })
-  if (!res.ok) { await res.body?.cancel(); throw Error() }
+  if (!res.ok) {
+    await res.body?.cancel()
+    throw Object.assign(Error(),{retryable:res.status===408||res.status>=500})
+  }
   const data=await res.json()
   onUsage?.(normalizeUsage(id,data.usage))
   const choice = data.choices?.[0]

@@ -94,9 +94,9 @@ function progress(rows, units) {
   return out;
 }
 
-function buildQueue(rows, units, skip, mode) {
+function buildQueue(rows, units, skip, mode, trustedQA=false) {
   const items = rows
-    .filter(r => r.sco && classify(r) === 'open' && units.includes(r.unit) && !shouldSkip(skip[r.sco], mode, r))
+    .filter(r => r.sco && classify(r) === 'open' && units.includes(r.unit) && !shouldSkip(skip[r.sco], mode, r, undefined, trustedQA))
     .map(r => ({
       sco: r.sco,
       unit: r.unit,
@@ -108,9 +108,9 @@ function buildQueue(rows, units, skip, mode) {
 }
 
 const FINAL = new Set(['submitted', 'passive', 'writing', 'locked', 'manual','platform_done']);
-function shouldSkip(note, mode, row, now) {
+function shouldSkip(note, mode, row, now, trustedQA=false) {
   if (row && classify(row) !== 'open') return true;
-  return progressState.skip(note, mode, now);
+  return progressState.skip(note, mode, now, trustedQA);
 }
 
 function readQueue() { try { return JSON.parse(fs.readFileSync(dataFile('queue.json'), 'utf8')); } catch (e) { return null; } }

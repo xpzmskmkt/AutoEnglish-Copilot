@@ -16,7 +16,7 @@ const PROFILE = path.join(ROOT, 'profile');
 
 for (const d of [DATA, LOGS, PROFILE]) { try { fs.mkdirSync(d, { recursive: true }); } catch (e) { } }
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 
 const DEFAULTS = {
   courseId: '',

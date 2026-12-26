@@ -42,7 +42,7 @@ async function run() {
     }
     await page.setContent('<iframe></iframe>')
     const frame = 'const d=document.querySelector("iframe").contentDocument;'
-    async function exercise({ resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
+    async function exercise({ layout, resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
       await page.evaluate(pure=>{
         const d=document.querySelector('iframe').contentDocument
         d.body.innerHTML=(pure?'':'<et-blank><span class="blank"><input></span><span class="key">sample</span></et-blank>')+
@@ -61,8 +61,55 @@ async function run() {
       if(short)await page.evaluate(()=>{
         const d=document.querySelector('iframe').contentDocument
         d.body.insertAdjacentHTML('afterbegin','<p>First question?</p><p>Second question?</p>')
+        d.querySelectorAll('textarea')[0].parentNode.firstChild.nodeValue='Q1'
         d.querySelectorAll('textarea')[1].parentNode.firstChild.nodeValue='Q2'
       })
+      if(layout)await page.evaluate(layout=>{
+        const t=document.querySelector('iframe').contentDocument.querySelectorAll('textarea')[1]
+        if(layout==='split'){t.parentNode.firstChild.nodeValue='';t.parentNode.insertAdjacentHTML('beforebegin','<p>Explain your opinion in English.</p>')}
+        if(layout==='short')t.parentNode.firstChild.nodeValue='Why?'
+        if(layout==='mixed'){t.parentNode.firstChild.nodeValue='';t.parentNode.insertAdjacentHTML('beforebegin','<p>Where do you live?</p>')}
+        if(layout==='label'||layout==='noisy'){
+          t.parentNode.firstChild.nodeValue='回答：'
+          if(layout==='noisy'){
+            t.ownerDocument.body.insertAdjacentHTML('afterbegin','<p>Unrelated question?</p>')
+            t.parentNode.insertAdjacentHTML('beforebegin','<p>What happened?</p><br><p>答案：</p><span class="key">secret</span>')
+          }
+        }
+        if(layout==='boundary'){
+          t.parentNode.insertAdjacentHTML('beforebegin','<p>Unrelated introduction</p>')
+          t.parentNode.innerHTML='<et-choice>Wrong prompt</et-choice><textarea class="blank"></textarea>'
+        }
+        if(layout==='hiddenControl')t.parentNode.innerHTML='<div style="display:none"><label for="a">Wrong prompt</label><input></div><details><label for="a">Wrong prompt</label></details><p>Correct question?</p><textarea id="a" class="blank"></textarea>'
+        if(layout==='numbers')t.parentNode.innerHTML='Calculate <strong>12</strong> + <strong>34</strong> =<textarea class="blank"></textarea>'
+        if(layout==='keyword')t.parentNode.innerHTML='Explain your <em>answer</em>:<textarea class="blank"></textarea>'
+        if(layout==='readonly')t.parentNode.innerHTML='<span contenteditable="false">Why is this?</span><textarea class="blank"></textarea>'
+        if(layout==='other')t.parentNode.innerHTML='<input type="checkbox" id="flag"><label for="flag">Mark question</label><textarea class="blank"></textarea>'
+        if(['table','flat','overflow','foreign'].includes(layout)){
+          const prefix=(layout==='overflow'?'<p>Extra?</p>':'')+'<p>First?</p><p>Second?</p>'
+          const flat='<label for="a">Answer 1:</label><textarea id="a" class="blank">OK</textarea><span>2.</span><textarea class="blank"></textarea>'
+          const table='<table><tr><td><textarea class="blank">OK</textarea></td></tr><tr><td><textarea class="blank"></textarea></td></tr></table>'
+          t.ownerDocument.body.innerHTML=(layout==='foreign'?'<input>':'')+prefix+(layout==='table'?table:flat)+'<button>Submit</button>'
+        }
+        if(layout==='inline')t.parentNode.innerHTML='请解释 <strong>光合作用</strong> 的含义：<textarea class="blank"></textarea>'
+        if(layout==='reading')t.ownerDocument.body.insertAdjacentHTML('afterbegin','<p>First text?</p><p>Second text?</p>')
+        if(layout==='list'){
+          t.ownerDocument.querySelector('textarea').parentNode.firstChild.nodeValue='Q1'
+          t.parentNode.firstChild.nodeValue='Q2'
+          t.ownerDocument.body.insertAdjacentHTML('afterbegin','<ol><li><p>First?</p></li><li><p>Second?</p></li></ol>')
+        }
+        if(layout==='wrapped'){
+          const d=t.ownerDocument
+          d.body.innerHTML='<ol><li><p>First?</p></li><li><p>Explain the ending.</p></li></ol><div><div><textarea class="blank">OK</textarea></div><div><textarea class="blank"></textarea></div></div><button>Submit</button>'
+        }
+        if(layout==='single')t.parentNode.firstChild.nodeValue='谁？'
+        if(layout==='masked'){
+          t.parentNode.firstChild.nodeValue='答案（1）：'
+          t.parentNode.insertAdjacentHTML('beforebegin','<p>Describe this.</p><span style="display:none">secret</span>')
+        }
+        if(layout==='empty')t.parentNode.firstChild.nodeValue=''
+        if(layout==='private')t.parentNode.firstChild.nodeValue='Mail test@example.invalid'
+      },layout)
       let pending=[], lookups=0, cleared=false
       const js=expr=>page.evaluate(expr)
       const context={
@@ -118,6 +165,17 @@ async function run() {
     const skip=await exercise({mode:'objective'})
     assert.equal(skip.status,'subjective_skip')
     assert.equal(skip.lookups+skip.edits,0)
+    for(const [layout,expected] of [['short','Why?'],['split','Explain your opinion in English.'],['mixed','Where do you live?'],['private',null],['empty',null],['label',null],['wrapped','Explain the ending.'],['single','谁？'],['inline','请解释 光合作用 的含义：'],['reading','Another long prompt'],['numbers','Calculate 12 + 34 ='],['keyword','Explain your answer:'],['readonly','Why is this?'],['other',null],['boundary',null],['hiddenControl','Correct question?'],['table','Second?'],['flat','Second?'],['overflow',null],['foreign',null],['masked','Describe this.'],['noisy','What happened?'],['list','Second?']]){
+      const sent=[]
+      const resolveAI=require('../src/fallback').createFallback('demo-key-example123',async body=>{
+        sent.push(JSON.parse(body.text).question)
+        return {ok:true,answer:'{"answer":"demo"}'}
+      })
+      const r=await exercise({layout,missing:true,resolveAI,pure:layout!=='mixed'})
+      assert.deepEqual(sent,expected?[expected]:[])
+      assert.equal(r.status,expected?'ready':'need_answer')
+      assert.deepEqual(r.values,['OK',expected?'demo':''])
+    }
     const absent=await exercise({missing:true})
     assert.equal(absent.status,'need_answer')
     assert.equal(absent.edits,0)

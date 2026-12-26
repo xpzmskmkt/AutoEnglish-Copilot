@@ -100,7 +100,7 @@ async function runItem(opts) {
       return {title:(doc.querySelector('h2,h1')||{}).textContent||'',acc:am?parseFloat(am[1]):null,
         hasSubmit:[...doc.querySelectorAll('button')].some(x=>x.textContent.trim()==='Submit'&&x.offsetParent!==null),
         hasReset:[...doc.querySelectorAll('button')].some(x=>x.textContent.trim()==='Reset'&&x.offsetParent!==null),
-        areas:doc.querySelectorAll('textarea.blank').length,ch:doc.querySelectorAll('et-choice').length,
+        areas:${require('./mixed-forms').visibleFields}(doc).length,ch:doc.querySelectorAll('et-choice').length,
         tof:doc.querySelectorAll('et-tof').length,bl:doc.querySelectorAll('span.blank').length,
         eb:doc.querySelectorAll('et-blank').length,mt:doc.querySelectorAll('et-matching').length,
         sl:doc.querySelectorAll('et-select').length,tk:doc.querySelectorAll('et-talk').length,
@@ -182,31 +182,120 @@ async function runItem(opts) {
   }
 
   let expectedAreas = [];
-  const readAreas = () => js(`(()=>{${FRAME}return [...d.querySelectorAll('textarea.blank')].map(t=>t.value)})()`, 5000);
+  const readAreas = () => js(`(()=>{${FRAME}return ${mixed.visibleFields}(d).map(t=>t.value)})()`, 5000);
   const fillAreas = async () => {
     const readQuestions = () => js(`(()=>{${FRAME}
       const clean=s=>String(s||'').replace(/\\s+/g,' ').trim();
-      const qs=(clean(d.body.innerText).match(/[^.?!]{6,240}\\?/g)||[]).map(clean);
-      return [...d.querySelectorAll('textarea.blank')].map((t,i)=>{
+      const fields=${mixed.visibleFields}(d);
+      const controls='textarea,input,select,button,et-choice,et-blank,et-select,et-tof,et-matching,span.blank,[contenteditable]:not([contenteditable="false"])';
+      const ignore='.key,.answer,[hidden],[aria-hidden=true],script,style,nav,header,footer';
+      function hidden(n){
+        if(n.closest(ignore)||d.defaultView.getComputedStyle(n).visibility!=='visible')return true;
+        for(let el=n;el;el=el.parentElement){
+          const style=d.defaultView.getComputedStyle(el);
+          if(style.display==='none')return true;
+          if(el.matches('details:not([open])')&&!el.querySelector(':scope > summary')?.contains(n))return true;
+        }
+        return false;
+      }
+      const usable=text=>text.length<=1200 && (/\\p{L}/u.test(text)||/\\d\\s*[-+*/=]/.test(text)) &&
+        !/^(?:第?[（(]?[一二三四五六七八九十百\\d]+[)）]?(?:小?题|分)?|q(?:uestion)?|answer|简答题|问答题|(?:请)?(?:输入)?(?:回答|答案|问题|题目|作答|解答|答|解|问))[\\s()（）一二三四五六七八九十百\\d.:：。、]*$/i.test(text);
+      function rawText(node,inside){
+        if(!node||hidden(node)||node.matches(controls))return '';
+        const parts=[];
+        function visit(n){
+          if(n.nodeType===3){parts.push(n.nodeValue);return}
+          if(n.nodeType!==1||n===inside||n.matches(controls)||hidden(n))return;
+          for(const sub of n.childNodes)visit(sub);
+        }
+        visit(node);
+        return clean(parts.join(''));
+      }
+      function textOf(node,inside){
+        const value=rawText(node,inside);
+        return usable(value)?value:'';
+      }
+      const visible=n=>n&&!hidden(n)&&!n.matches('br,hr');
+      const prevOf=n=>{
+        let prev=n.previousElementSibling;
+        while(prev&&!visible(prev))prev=prev.previousElementSibling;
+        return prev;
+      };
+      const standalone=n=>n&&!n.matches(controls)&&![...n.querySelectorAll(controls)].some(c=>!hidden(c));
+      // Pair a complete list with a contiguous group of answer fields only.
+      const qs=[];
+      let common=fields[0]?.parentElement;
+      while(common&&!fields.every(t=>common.contains(t)))common=common.parentElement;
+      const group=fields.map(t=>{
+        let node=t;
+        while(node.parentElement&&node.parentElement!==common)node=node.parentElement;
+        return node;
+      });
+      function prior(node){
+        let p=prevOf(node);
+        while(p&&p.matches('label,span')&&standalone(p)&&!textOf(p))p=prevOf(p);
+        return p;
+      }
+      const foreign=el=>[...el.querySelectorAll(controls)].some(n=>!n.matches('button')&&!fields.some(t=>n.contains(t))&&!hidden(n));
+      const grouped=fields.length>1&&new Set(group).size===fields.length&&
+        group.every((el,i)=>!textOf(el)&&(!i||prior(el)===group[i-1]));
+      if(grouped&&!foreign(common)){
+        let prev=prior(group[0]);
+        for(let ancestor=common;!prev&&ancestor&&ancestor!==d.body;ancestor=ancestor.parentElement){
+          if(foreign(ancestor))break;
+          prev=prior(ancestor);
+        }
+        if(prev?.matches('ol,ul,div,section')&&standalone(prev)){
+          const items=[...prev.children].filter(visible);
+          if(items.length===fields.length&&items.every(n=>n.matches('li,p,div')))qs.push(...items.map(n=>textOf(n)));
+        }
+        if(!qs.length)while(qs.length<=fields.length&&prev&&prev.matches('p,li')&&standalone(prev)){
+          const value=textOf(prev)
+          if(!value)break;
+          qs.unshift(value);prev=prevOf(prev);
+        }
+        const promptLike=q=>/[?？]$/.test(q)||/^(?:\\d+[.)、]|explain|describe|write|give|list|name|state|summarize|discuss|compare|请|简述|说明|解释|列举)/i.test(q);
+        if(qs.length!==fields.length||!qs.every(promptLike))qs.length=0;
+      }
+      function adjacent(child,t){
+        const words=[];
+        for(let n=child.previousSibling;n;n=n.previousSibling){
+          if(n.nodeType===3){words.unshift(n.nodeValue);continue}
+          if(n.nodeType!==1||hidden(n)||n.matches('br,hr'))continue;
+          if(!standalone(n)||n.matches('label')&&n.control&&n.control!==t)break;
+          if(n.matches('p,li,td,div,h3,h4')){
+            if(usable(clean(words.join(''))))break;
+            const line=textOf(n);
+            if(line)return line;
+            continue;
+          }
+          if(!n.matches('span,label,strong,b,i,em,u,small,sup,sub,a,code'))break;
+          words.unshift(rawText(n));
+        }
+        const line=clean(words.join(''));
+        return usable(line)?line:'';
+      }
+      return fields.map((t,i)=>{
         let el=t,key='';
         for(let k=0;k<6&&el;k++,el=el.parentElement){
-          if(el.querySelectorAll('textarea.blank').length>1 ||
-             el.querySelector('et-choice,et-blank,et-select,et-tof,et-matching,span.blank')) break;
+          if(fields.filter(f=>el.contains(f)).length>1||[...el.querySelectorAll(controls)].some(n=>!n.contains(t)&&!hidden(n)))break;
           const kk=el.querySelector('.key');
           if(kk){key=clean(kk.textContent);break}
         }
-        const blk=t.closest('li,tr,p,div');let before='';
-        if(blk){
-          const cp=blk.cloneNode(true);
-          cp.querySelectorAll('.key,textarea,et-choice,et-blank,et-select,et-tof,et-matching,span.blank').forEach(x=>x.remove());
-          before=clean(cp.textContent).slice(0,300)
+        let before=Array.from(t.labels||[],n=>textOf(n,t)).find(Boolean)||'';
+        let child=t;
+        for(let depth=0;!before&&depth<5&&child&&child!==d.body;depth++,child=child.parentElement){
+          const parent=child.parentElement;
+          if(!parent||grouped&&child===group[i])break;
+          before=adjacent(child,t);
+          if(fields.filter(f=>parent.contains(f)).length>1||foreign(parent))break;
         }
-        return {i:i+1,key,before,q:${scored ? "''" : "qs[i]||''"},cur:t.value};
+        return {i:i+1,key,before,q:qs.length===fields.length?qs[i]:'',cur:t.value};
       });
     })()`, 8000);
     const rows=await readQuestions();
     const answers=new Map(), backupAnswers=new Map();
-    const promptFor = row => row.before && (scored || row.before.length>12) ? row.before : row.q;
+    const promptFor = row => row.before || row.q;
 
     let plan = mixed.prepare(rows, info.areas, r => {
       if (expectedAreas.length) {
@@ -230,10 +319,11 @@ async function runItem(opts) {
       answers.set(r.i,ans);
       return {ans};
     });
+    if(plan.status==='missing'&&!opts.resolveAI)out('问答题未调用 AI：本轮未授权自动回答');
     if (plan.status === 'missing' && opts.resolveAI) {
       for (const row of plan.missing) {
         const prompt=promptFor(row);
-        const answer=await opts.resolveAI(prompt) || backupAnswers.get(row.i);
+        const answer=await opts.resolveAI(prompt,[],true) || backupAnswers.get(row.i);
         if(answer) answers.set(row.i,answer);
       }
       if(JSON.stringify(rows)!==JSON.stringify(await readQuestions())) return incompleteArea();
@@ -264,7 +354,7 @@ async function runItem(opts) {
     if (!mixed.matches(expectedAreas, plan.expected)) return incompleteArea();
     for (const entry of plan.writes) {
       const ok = await js(`(()=>{${FRAME}
-        const fields=[...d.querySelectorAll('textarea.blank')];
+        const fields=${mixed.visibleFields}(d);
         const t=fields[${entry.i-1}];
         if(fields.length!==${info.areas} || !t || t.readOnly || t.matches(':disabled'))return false;
         if(t.value.trim())return true;
@@ -728,7 +818,7 @@ async function runItem(opts) {
         }
       }
     }
-    st = JSON.parse(await js(`(()=>{${BLANK_FRAME}return JSON.stringify({empty:slots.filter(s=>!s.value()).length+Math.max(0,${expectedCount}-slots.length),noPick:[...d.querySelectorAll('et-choice')].filter(c=>!c.querySelector('.chosen')).length,tofNoPick:[...d.querySelectorAll('et-tof')].filter(t=>![...t.querySelectorAll('.controls span')].some(s=>s.classList.contains('chosen'))).length,areas:[...d.querySelectorAll('textarea.blank')].filter(t=>!t.value.trim()).length,selNoPick:[...d.querySelectorAll('et-select select')].filter(s=>{const o=[...s.options].find(x=>x.classList.contains('key'));return o&&s.selectedIndex!==o.index}).length,mtMiss:[...d.querySelectorAll('et-matching')].reduce((n,m)=>{const k=(m.getAttribute('key')||'').split(',').filter(s=>s.trim());const g=m.querySelector('svg g.answers');const drawn=g?[...g.querySelectorAll('line')].filter(l=>l.getAttribute('x1')).length:0;return n+Math.max(0,k.length-drawn)},0)})})()`, 12000) || '{}');
+    st = JSON.parse(await js(`(()=>{${BLANK_FRAME}return JSON.stringify({empty:slots.filter(s=>!s.value()).length+Math.max(0,${expectedCount}-slots.length),noPick:[...d.querySelectorAll('et-choice')].filter(c=>!c.querySelector('.chosen')).length,tofNoPick:[...d.querySelectorAll('et-tof')].filter(t=>![...t.querySelectorAll('.controls span')].some(s=>s.classList.contains('chosen'))).length,areas:${mixed.visibleFields}(d).filter(t=>!t.value.trim()).length,selNoPick:[...d.querySelectorAll('et-select select')].filter(s=>{const o=[...s.options].find(x=>x.classList.contains('key'));return o&&s.selectedIndex!==o.index}).length,mtMiss:[...d.querySelectorAll('et-matching')].reduce((n,m)=>{const k=(m.getAttribute('key')||'').split(',').filter(s=>s.trim());const g=m.querySelector('svg g.answers');const drawn=g?[...g.querySelectorAll('line')].filter(l=>l.getAttribute('x1')).length:0;return n+Math.max(0,k.length-drawn)},0)})})()`, 12000) || '{}');
     incomplete = (Number.isInteger(st.empty) ? st.empty : 1) + (st.noPick || 0) + (st.tofNoPick || 0) + (st.areas || 0) + (st.selNoPick || 0) + (st.mtMiss || 0);
     out('STATE ' + JSON.stringify(st) + ' incomplete=' + incomplete + (round > 1 ? ' (重试后)' : ''));
     if (incomplete === 0) break;

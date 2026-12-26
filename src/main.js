@@ -47,7 +47,7 @@ function saveMode(m) {
   require('./config').saveConfig({answerMode:m});
 }
 
-const HELP = `AutoEnglish Copilot for WE Learn v1.0.1
+const HELP = `AutoEnglish Copilot for WE Learn v1.0.2
 
 双击 AutoEnglish.exe 直接打开图形界面（操作盘 / 运行过程 / 日志 三块分开）。
 AutoEnglish.exe 没有控制台，要敲命令请改用 AutoEnglish-cli.exe（参数完全相同）。
@@ -128,7 +128,7 @@ v1.9 新增：
 async function menu() {
   const driver = require('./driver');
   const { cfg } = require('./config');
-  console.log('\n========== AutoEnglish Copilot for WE Learn v1.0.1（字符菜单） ==========');
+  console.log('\n========== AutoEnglish Copilot for WE Learn v1.0.2（字符菜单） ==========');
   for (;;) {
     console.log('\n当前作答模式：' + modeLabel(cfg.answerMode) + (cfg.answerMode === 'objective' ? '（问答页会跳过）' : '（问答页也会作答）'));
     console.log('请选择要执行的操作：');

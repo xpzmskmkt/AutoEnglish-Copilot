@@ -41,4 +41,8 @@ function matches(expected, actual) {
   }
   return true
 }
-module.exports = { policy, prepare, matches, clean }
+// Same browser-side field order for detection, preparation, writing and verification.
+const visibleFields = `(doc=>[...doc.querySelectorAll('textarea.blank')].filter(t=>
+  !t.closest('.key,.answer,[hidden],[aria-hidden=true]') && t.getClientRects().length &&
+  doc.defaultView.getComputedStyle(t).visibility==='visible'))`
+module.exports = { visibleFields, policy, prepare, matches, clean }

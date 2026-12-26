@@ -8,10 +8,10 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
   if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{12,200}$/.test(key)) return null
   const cache = new Map()
   let disabled = false
-  return async function resolve(question, options = []) {
+  return async function resolve(question, options = [], shortAnswer=false) {
     abort.check()
     const skip=reason=>{report(service.label+' 未发送请求：'+reason);return null}
-    if (typeof question !== 'string' || question.trim().length < 6 ||
+    if (typeof question !== 'string' || (shortAnswer===true ? !(/\p{L}/u.test(question)||/\d\s*[-+*/=]/.test(question)) : question.trim().length < 6) ||
         !Array.isArray(options) || options.length === 1 || options.length > 30 ||
         options.some(x => typeof x !== 'string' || !x.trim())) return skip('题干或选项不完整')
     if(new Set(options.map(s=>s.trim().toLowerCase().replace(/\s+/g,' '))).size!==options.length)return skip('选项无法唯一区分')
@@ -30,6 +30,10 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
       } catch { result=null } finally { clearInterval(timer) }
       abort.check()
       if (!result?.ok) {
+        if(result?.retryable===true){
+          report(service.label+' 本题请求失败，保留待处理，下一道不同题目仍可调用。')
+          return null
+        }
         disabled = true
         report(service.label+' 调用失败或额度不足，本轮停止请求，未解决的题目保留待处理。')
         return null
