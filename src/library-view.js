@@ -29,7 +29,10 @@ const pages=`
     <p>登录与学习会连接课程平台。AI 默认关闭。手动发送或授权自动调用时，题干和选项会发给所选服务商，并用对应密钥认证，可能产生费用。</p>
   </section>
   <section class="lib-card"><h3>版本与反馈</h3>
-    <p>点击下方链接才会前往 GitHub。反馈前请移除账号、密钥、题库内容及个人路径。</p>
+    <p>仅点击更新时检查 GitHub，发现新版本后自动下载、校验并重启。</p>
+    <button class="btn btn-primary" id="updateApp">一键更新</button>
+    <p role="status" id="updateStatus"></p>
+    <p>反馈前请移除账号、密钥、题库内容及个人路径。</p>
     <div class="lib-links">
       <a href="https://github.com/xpzmskmkt/AutoEnglish-Copilot/releases" target="_blank" rel="noopener noreferrer">查看发布版本</a>
       <a href="https://github.com/xpzmskmkt/AutoEnglish-Copilot/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
@@ -40,6 +43,16 @@ const pages=`
 </div>`
 
 const installLibrary=`function installLibrary($,post){
+  $('updateApp').onclick=async()=>{
+    const button=$('updateApp'),status=$('updateStatus')
+    button.disabled=true
+    status.textContent='正在检查并下载更新…'
+    try{
+      const result=await post('/api/update',{})
+      status.textContent=result.message||result.error||'更新失败'
+    }catch{status.textContent='连接中断，请检查程序是否已重启。'}
+    finally{button.disabled=false}
+  }
   $('aboutVersion').textContent=$('ver').textContent
   const list=$('libList'),stats=$('libStats'),unit=$('libUnit')
   let seq=0,page=1

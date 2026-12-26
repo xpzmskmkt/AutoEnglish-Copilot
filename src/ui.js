@@ -252,8 +252,9 @@ function heatmapData() {
   return Object.values(units).sort((a, b) => a.unit - b.unit);
 }
 
-let exiting = false, shutdownTray;
+let updating = false, exiting = false, shutdownTray;
 function actExit() {
+  if (updating) return {ok:false,error:'正在更新'};
   if (exiting) return {ok:true};
   exiting = true;
   shutdownTray?.();
@@ -316,11 +317,29 @@ async function handle(req, res) {
     const body = await readBody(req);
     if (exiting) return json(res,{ok:false,error:'程序正在退出'},409);
     try {
-      if (name==='library' || name.startsWith('ai-') || name==='flash' || (name==='start' && (body?.trustAI===true || body?.applyTarget===true))) {
+      if (updating) return json(res,{ok:false,error:'正在更新'},409);
+      if (name==='update' || name==='library' || name.startsWith('ai-') || name==='flash' || (name==='start' && (body?.trustAI===true || body?.applyTarget===true))) {
         const host='127.0.0.1:'+port;
         if(req.headers.origin!=='http://'+host || req.headers.host!==host ||
            req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')
           return json(res,{ok:false,error:'请从本机设置页操作'},403);
+        if(name==='update'){
+          if(busy)return json(res,{ok:false,error:'请等待当前任务结束后再更新'},409)
+          if(!process.pkg)return json(res,{ok:false,error:'请使用 Windows 发行版更新'})
+          updating=true
+          try{
+            const updater=require('./update')
+            const next=await updater.download(VERSION)
+            if(!next)return json(res,{ok:true,message:'当前已是最新正式版 v'+VERSION})
+            await updater.install(path.dirname(process.execPath),next)
+            updating=false
+            json(res,{ok:true,message:'已校验 '+next.tag+'，正在重启…'})
+            actExit()
+            return
+          }catch{
+            return json(res,{ok:false,error:'更新失败，请检查 GitHub 连接和目录写入权限，或从发布页手动下载。'})
+          }finally{updating=false}
+        }
         if(name==='library'){
           try{
             const bank=require('./bank')
@@ -560,7 +579,7 @@ async function start(opts) {
         shutdownTray=require('./tray').start({
           open: () => openWindow(url),
           stop: () => require('./abort').stop('托盘终止'),
-          busy: () => busy,
+          busy: () => busy || updating,
           exit: actExit,
           unavailable: () => log('托盘不可用，可再次启动程序打开界面')
         });
