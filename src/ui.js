@@ -247,7 +247,9 @@ function heatmapData() {
     u.cells.push({ id:r.sco, idx: u.cells.length+1, name:String(r.text || '').replace(/开始学习.*/, '').trim(),
       state:st, platform:catalog.classify(r), local:note?.localStatus || note?.status,
       acc:note?.acc, lastScore:note?.lastScore, lastScoreAt:note?.lastScoreAt,
-      tries:note?.tries, at:note?.at, day:note?.day });
+      ...require('./progress-state').counters(note,note?.day||''),
+      diagnostic:note?.reason?require('./driver').resultText({...note,status:note.localStatus||note.status}):'',
+      at:note?.at, day:note?.day });
   }
   return Object.values(units).sort((a, b) => a.unit - b.unit);
 }

@@ -12,7 +12,7 @@ const { log, logFile } = require('./logger');
 const bus = require('./bus');
 
 const sleep = abort.sleep;
-const { day, reconcile } = require('./progress-state');
+const { day, reconcile, technical } = require('./progress-state');
 const INTERACTIVE = !!process.stdin.isTTY;
 
 // 单题结果 → 中文说明
@@ -39,6 +39,22 @@ const STATUS_TEXT = {
   error: '处理异常'
 };
 
+const mediaReasons={media_timeout:'媒体等待超时，未确认播放结束',media_load:'媒体未就绪',media_changed:'媒体数量发生变化',media_blocked:'浏览器阻止自动播放',media_error:'播放器报错'}
+function resultText(r){
+  if(r.status==='incomplete' && Object.hasOwn(mediaReasons,r.reason))return mediaReasons[r.reason]
+  if(r.status==='incomplete' && r.reason==='picker')return '选词后未写入，未提交'
+  if(r.status==='launch_fail' && technical(r))return '目录未就绪，未打开题目'
+  if(r.status==='need_answer' && r.reason==='material')return '问答缺答案，请核对原文或音视频'
+  return STATUS_TEXT[r.status]||r.status
+}
+function summary(items){
+  const counts=new Map()
+  for(const item of items){
+    const label=resultText(item)
+    counts.set(label,(counts.get(label)||0)+1)
+  }
+  return Array.from(counts,([label,n])=>label+' '+n+' 项').join('，')
+}
 // 结果好坏：用于界面着色
 const GOOD = new Set(['submitted', 'passive']);
 const BAD = new Set(['error', 'launch_fail', 'load_fail', 'no_body', 'incomplete', 'map_fail', 'no_submit', 'unknown_structure', 'not_recorded', 'unverified']);
@@ -198,7 +214,7 @@ function syncItems(rows) {
   const items = state.items.map(old => {
     const item = latest[old.sco];
     tally[item.status] = (tally[item.status] || 0) + 1;
-    return { ...item, text:STATUS_TEXT[item.status] || item.status };
+    return { ...item, text:resultText(item) };
   });
   setState({items,tally});
 }
@@ -362,8 +378,7 @@ async function runBatchImpl(opts) {
           setState({ index: state.items.length });
           break;
         }
-        const mediaReasons={media_timeout:'媒体等待超时，未确认播放结束',media_load:'媒体未就绪',media_changed:'媒体数量发生变化',media_blocked:'浏览器阻止自动播放',media_error:'播放器报错'}
-        const txt = mediaReasons[r.reason] || STATUS_TEXT[r.status] || String(r.status);
+        const txt = resultText(r);
         const sec = Math.round((Date.now() - t1) / 1000);
         // v1.9 错误分级：失败类结果按 error 级别记录，界面红色高亮
         log('   结果：' + txt + (r.acc != null ? '，正确率 ' + r.acc + '%' : '') + '，用时 ' + sec + 's', BAD.has(r.status) ? 'error' : 'info');
@@ -371,13 +386,13 @@ async function runBatchImpl(opts) {
         catalog.markDone(it.sco, { trustedQA:!!opts.resolveAI && mode==='both', status: r.status, reason: r.reason, acc: r.acc, name: it.name }, finished);
         if (!checkpoint.finish(it.sco, checkpointId)) throw Error('中断记录已变化，请核对目录');
         tally[r.status] = (tally[r.status] || 0) + 1;
-        dayCount = bumpDay(finished);
+        if(!technical(r))dayCount = bumpDay(finished);
         // v1.9 进度阈值近似估算：完成类结果让进度 +1
         if (['submitted', 'passive', 'locked'].includes(r.status)) {
           const up = state.unitsProgress.map(p => (p.unit === it.unit || String(it.name).startsWith('U' + p.unit + ' ')) ? Object.assign({}, p, { done: Math.min(p.total, p.done + 1) }) : p);
           setState({ unitsProgress: up });
         }
-        state.items.push({ sco: it.sco, unit: it.unit, i: processed, name: it.name, status: r.status, text: txt, acc: r.acc == null ? null : r.acc, sec: sec });
+        state.items.push({ sco: it.sco, unit: it.unit, i: processed, name: it.name, status: r.status, reason:r.reason, text: txt, acc: r.acc == null ? null : r.acc, sec: sec });
         setState({ tally: tally, items: state.items });
         const cur = catalog.readQueue();
         if (cur) { cur.cursor = i + 1; catalog.writeQueue(cur); }
@@ -397,7 +412,7 @@ async function runBatchImpl(opts) {
   if (abort.isStopped()) await closeItemTabs();
   log(abort.isStopped() ? '=== 已终止，本次处理结束 ===' : '=== 本次处理结束 ===');
   if (processed) {
-    log('本轮原始处理结果，共 ' + processed + ' 项：' + Object.keys(tally).map(k => (STATUS_TEXT[k] || k) + ' ' + tally[k] + ' 项').join('，'));
+    log('本轮原始处理结果，共 ' + processed + ' 项：' + summary(state.items));
     if (healCount) log('本次运行中自动恢复浏览器 ' + healCount + ' 次');
     if (maxItems) log('今日已累计处理 ' + dayTally() + ' 项' + (maxItems ? '（上限 ' + maxItems + '）' : ''));
   } else if (stopReason) {
@@ -430,7 +445,7 @@ async function runBatchImpl(opts) {
 
 
   syncItems(after);
-  if (processed) log('平台对账后：' + Object.entries(state.tally).map(([k,v]) => (STATUS_TEXT[k] || k) + ' ' + v + ' 项').join('，'));
+  if (processed) log('平台对账后：' + summary(state.items));
 
   const allUnits = [...new Set(after.map(r => r.unit))].sort((a, b) => a - b);
   log('平台目录现状：');
@@ -448,7 +463,7 @@ async function runBatchImpl(opts) {
       units: prog2,
       rest: rest.map(r => {
         const note = doneNow[r.sco];
-        return { name: 'U' + r.unit + ' ' + String(r.text).replace(/开始学习.*/, '').replace(/\s+/g, ' ').trim().slice(0, 40), status: note && note.status ? note.status : 'new' };
+        return { name: 'U' + r.unit + ' ' + String(r.text).replace(/开始学习.*/, '').replace(/\s+/g, ' ').trim().slice(0, 40), text:note?resultText(note):'尚未尝试', status: note && note.status ? note.status : 'new' };
       })
     });
   } catch (e) { }
@@ -456,10 +471,10 @@ async function runBatchImpl(opts) {
     log('仍未打勾 ' + rest.length + ' 项：');
     rest.forEach(r => {
       const note = doneNow[r.sco];
-      const st = note && note.status ? '（' + (STATUS_TEXT[note.status] || note.status) + '）' : '（尚未尝试）';
+      const st = note && note.status ? '（' + resultText(note) + '）' : '（尚未尝试）';
       log('  · U' + r.unit + ' ' + String(r.text).replace(/开始学习.*/, '').replace(/\s+/g, ' ').trim().slice(0, 40) + ' ' + st);
     });
-    const manual = rest.filter(r => doneNow[r.sco] && ['writing', 'need_answer', 'subjective_skip', 'manual', 'incomplete', 'map_fail', 'no_submit'].includes(doneNow[r.sco].status)).length;
+    const manual = rest.filter(r => doneNow[r.sco] && ['writing', 'need_answer', 'subjective_skip', 'manual'].includes(doneNow[r.sco].status)).length;
     const skippedQ = rest.filter(r => doneNow[r.sco] && doneNow[r.sco].status === 'subjective_skip').length;
     if (manual) log('提示：上述 ' + manual + ' 项属于写作/口语/问答/特殊题型，程序按当前设置未代做，需要手工完成或切换到"主客观都做"再跑。');
     if (skippedQ) log('      其中 ' + skippedQ + ' 项是问答页被"只做客观题"模式跳过，若答案库已补全可改用"主客观都做"再跑一遍。');
@@ -506,4 +521,4 @@ async function showProgress() {
   return 0;
 }
 
-module.exports = { runBatch, showProgress, ensureLogin, getState, snapshot, STATUS_TEXT, GOOD, BAD, setState };
+module.exports = { resultText, summary, runBatch, showProgress, ensureLogin, getState, snapshot, STATUS_TEXT, GOOD, BAD, setState };

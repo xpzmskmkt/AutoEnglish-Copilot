@@ -10,7 +10,7 @@ const visibleBlank = el => {
   return true
 }
 const allRoots = [...d.querySelectorAll('et-blank,span.blank')].filter(el =>
-  !el.parentElement?.closest('et-blank,span.blank') && !el.closest('.key'))
+  !el.querySelector('textarea.blank') && !el.parentElement?.closest('et-blank,span.blank') && !el.closest('.key'))
 const roots=allRoots.filter(visibleBlank)
 const slots = roots.map(root => {
   const box = root.matches('et-blank') ? root : root.querySelector('et-blank') || root
@@ -27,6 +27,9 @@ const slots = roots.map(root => {
   const value = () => {
     if (control.matches('input,textarea')) return cleanBlank(control.value)
     const copy = control.cloneNode(true)
+    if(!editor){
+      copy.querySelectorAll('.index,.number,.option-index,.optionsPicker,[role=listbox]').forEach(n=>n.remove())
+    }
     copy.querySelectorAll('.key,script,style,[hidden],.placeholder,[aria-hidden=true]').forEach(el => el.remove())
     const text=cleanBlank(copy.textContent)
     if(!editor && (/^(?:请选择|点击选择|选择|select|choose|select an option|please select|_+|…+)[.…]*$/i.test(text) ||
@@ -121,7 +124,7 @@ function prompt(frame,index){
       const local=allRoots.filter(el=>block.contains(el))
       const copy=block.cloneNode(true)
       const nodes=[...copy.querySelectorAll('et-blank,span.blank')].filter(el=>
-        !el.parentElement?.closest('et-blank,span.blank')&&!el.closest('.key'))
+        !el.querySelector('textarea.blank') && !el.parentElement?.closest('et-blank,span.blank')&&!el.closest('.key'))
       if(nodes.length!==local.length)return ''
       nodes.forEach((el,i)=>el.replaceWith(local[i]===target?' [TARGET] ':' ___ '))
       copy.querySelectorAll('.key,script,style,textarea,input,select,.optionsPicker,et-options,[contenteditable],button,[hidden],.answer').forEach(el=>el.remove())
@@ -135,14 +138,20 @@ function prompt(frame,index){
 // Compose with FRAME. A fixed-position menu may have no offsetParent.
 const picker = `
 const visibleOption=e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden=true]')&&d.defaultView.getComputedStyle(e).visibility==='visible'
-const menus=[...d.querySelectorAll('.optionsPicker')].filter(visibleOption)
+const panels=[...d.querySelectorAll('.optionsPicker,[role=listbox],.options-picker')].filter(visibleOption)
+const menus=panels.filter(el=>!panels.some(parent=>parent!==el&&parent.contains(el)))
 const menu=menus.length===1?menus[0]:null
 const entries=root=>{
-  const list=[...root.querySelectorAll('li,button,[role=option]')].filter(visibleOption)
+  const list=[...root.querySelectorAll('li,button,[role=option],.option-item')].filter(visibleOption)
   return (list.length?list:[...root.querySelectorAll('*')].filter(e=>!e.children.length&&visibleOption(e)))
     .filter(e=>e.textContent.trim()&&!e.closest('[disabled],[aria-disabled=true]')&&!list.some(parent=>parent!==e&&parent.contains(e)))
 }
-const optionText=e=>e.textContent.trim().toLowerCase().split(/\\s+/).join(' ')
+const optionLabel=e=>{
+  const copy=e.cloneNode(true)
+  copy.querySelectorAll('.key,.index,.number,.option-index,[hidden],[aria-hidden=true]').forEach(n=>n.remove())
+  return copy.textContent.trim()
+}
+const optionText=e=>optionLabel(e).toLowerCase().split(/\\s+/).join(' ')
 const optionFor=t=>{
   const matches=menu?entries(menu).filter(e=>optionText(e)===t):[]
   return matches.length===1?matches[0]:null

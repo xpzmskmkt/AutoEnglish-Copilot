@@ -36,6 +36,19 @@ test('slow panel: wait for real rows and expand once',async()=>{
   assert.equal(stats.expands,1)
   assert.equal(stats.reloads,0)
 })
+test('slow entry survives 18 seconds without reload, transient click preflight is rechecked',async()=>{
+  const {stats,ctx}=fixture({delay:18000})
+  const js=ctx.c.js
+  let pending=true
+  ctx.c.js=async expr=>{
+    if(pending&&expr.includes('if (true) hits[0].click()')){pending=false;return {reason:'loading'}}
+    return js(expr)
+  }
+  assert.equal((await load({...ctx,sco})).launched,true)
+  assert.equal(pending,false)
+  assert.equal(stats.reloads,0)
+  assert.equal(stats.clicks,1)
+})
 test('refresh only once before click',async()=>{
   const {stats,ctx} = fixture({stalled:true})
   assert.equal((await load({...ctx,sco})).launched,true)

@@ -18,6 +18,61 @@ async function run() {
     const page = await browser.newPage({offline:true})
     await page.setContent('<iframe></iframe>')
     const playback=require('../src/playback')
+    // pkg erases Function#toString. Both browser probes must work without it.
+    const options={frame:'const d=document;',expected:0,rate:1,js:code=>page.evaluate(code),sleep:async()=>{},out:()=>{}}
+    const original=Function.prototype.toString
+    let scripts=[]
+    try{
+      Function.prototype.toString=()=> 'function () { [native code] }'
+      await playback.monitor({...options,expected:1,js:async code=>{
+        scripts.push(code)
+        return [{dur:2,ended:true}]
+      }})
+    }finally{Function.prototype.toString=original}
+    assert.equal(scripts.length,3)
+    for(const code of scripts)assert.doesNotMatch(code,/native code/)
+    assert.equal(await playback.monitor(options),null)
+    await page.setContent('<audio></audio>')
+    await page.evaluate(()=>{
+      const el=document.querySelector('audio')
+      Object.defineProperty(el,'duration',{value:2})
+      el.play=async()=>Object.defineProperty(el,'ended',{value:true})
+    })
+    assert.equal(await playback.monitor({...options,expected:1}),null)
+    assert.equal(await playback.monitor({...options,expected:1,js:async()=>null}),'media_load')
+    for(const scenario of ['late','placeholder','visibleMissing','three','hiddenWithSource','disabledPreload']){
+      await page.setContent('<video></video>')
+      await page.evaluate(kind=>{
+        const player=document.querySelector('video')
+        window.plays=0
+        window.ready=m=>{
+          Object.defineProperty(m,'duration',{value:4})
+          m.play=async()=>{window.plays++;Object.defineProperty(m,'ended',{value:true})}
+        }
+        if(kind==='disabledPreload'){
+          player.preload='none'
+          player.setAttribute('src','about:blank')
+          Object.defineProperty(player,'networkState',{value:1})
+          Object.defineProperty(player,'error',{value:null})
+          player.load=()=>window.ready(player)
+        }else if(kind!=='late')window.ready(player)
+        if(kind==='three')for(let i=0;i<2;i++)window.ready(document.body.appendChild(document.createElement('audio')))
+        if(['placeholder','visibleMissing','hiddenWithSource'].includes(kind)){
+          const empty=document.body.appendChild(document.createElement('audio'))
+          empty.controls=true
+          empty.hidden=kind!=='visibleMissing'
+          if(kind==='hiddenWithSource')empty.dataset.src='delayed'
+        }
+      },scenario)
+      let now=0
+      const result=await playback.monitor({...options,clock:()=>now,expected:await page.locator('video,audio').count(),sleep:async ms=>{
+        now+=ms
+        if(scenario==='late'&&now===12000)await page.evaluate(()=>window.ready(document.querySelector('video')))
+      }})
+      const blocked=['visibleMissing','hiddenWithSource'].includes(scenario)
+      assert.equal(result,blocked?'media_load':null,scenario)
+      assert.equal(await page.evaluate(()=>window.plays),blocked?0:scenario==='three'?3:1,scenario)
+    }
     assert.equal(playback.waitMs(240,1),270000)
     assert.equal(playback.normalize(16),1)
       for(const rate of playback.speeds){
@@ -38,7 +93,7 @@ async function run() {
       }
     await page.setContent('<iframe></iframe>')
     const frame = 'const d=document.querySelector("iframe").contentDocument;'
-    async function exercise({ layout, resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
+    async function exercise({ bothEmpty=false, prior=[], layout, resolveAI, match, reference='', short=false, mode='both', missing=false, redraw=false, late=false, pure=false, locked=false }={}) {
       await page.evaluate(pure=>{
         const d=document.querySelector('iframe').contentDocument
         d.body.innerHTML=(pure?'':'<et-blank><span class="blank"><input></span><span class="key">sample</span></et-blank>')+
@@ -103,9 +158,21 @@ async function run() {
           t.parentNode.firstChild.nodeValue='答案（1）：'
           t.parentNode.insertAdjacentHTML('beforebegin','<p>Describe this.</p><span style="display:none">secret</span>')
         }
+        if(layout==='aria'){
+          t.parentNode.firstChild.nodeValue='回答：'
+          t.setAttribute('aria-labelledby','myQuestion')
+          t.ownerDocument.body.insertAdjacentHTML('afterbegin','<p id="myQuestion">What is<br>your view?<span class="key">hidden</span></p>')
+        }
+        if(layout==='stem')t.parentNode.innerHTML='<et-stem>Explain why.</et-stem><et-blank><textarea class="blank"></textarea></et-blank>'
+        if(layout==='hint'){t.parentNode.firstChild.nodeValue='';t.placeholder='What do you think?'}
+        if(layout==='context'||layout==='hiddenContext'){
+          t.setAttribute('aria-describedby','source')
+          t.ownerDocument.body.insertAdjacentHTML('afterbegin','<p id="source" class="question-context" '+(layout==='hiddenContext'?'hidden':'')+'>A short statement.</p>')
+        }
         if(layout==='empty')t.parentNode.firstChild.nodeValue=''
         if(layout==='private')t.parentNode.firstChild.nodeValue='Mail test@example.invalid'
       },layout)
+      if(bothEmpty)await page.evaluate(()=>{document.querySelector('iframe').contentDocument.querySelector('textarea').value=''})
       let pending=[], lookups=0, cleared=false
       const js=expr=>page.evaluate(expr)
       const context={
@@ -113,8 +180,8 @@ async function run() {
         nameStr:'fixture',unit:1,section:'sample',sco:'fixture',natural:true,cfg:{},dry:false,
         out(){},shot:async()=>{},backToCat:async()=>{},verifySuccess:async status=>({status}),
         require:key=>{ assert.ok(['./mixed-forms','./blank-input'].includes(key));return require('../src/'+key.slice(2)) },
-        fs:{existsSync:()=>false,writeFileSync:(_,data)=>{pending=JSON.parse(data)}}, dataFile:()=>null,
-        answerBank:{lookup:q=>{lookups++;assert.equal(q.idx,2);return missing?null:{match,answer:'stored'}},
+        fs:{existsSync:()=>prior.length>0,readFileSync:()=>JSON.stringify(prior),writeFileSync:(_,data)=>{pending=JSON.parse(data)}}, dataFile:()=>null,
+        answerBank:{lookup:q=>{lookups++;if(!bothEmpty)assert.equal(q.idx,2);return missing?null:{match,answer:'stored'}},
           deriveAnswer:key=>{assert.equal(key,reference);return key||null}},
         randDwell:()=>2,
         sleep:async ms=>{
@@ -126,7 +193,7 @@ async function run() {
       }
       const result=await vm.runInNewContext('(async()=>{'+handlers+'return {status:"ready"}})()',context)
       const values=await js('(()=>{'+frame+'return [...d.querySelectorAll("textarea")].map(t=>t.value)})()')
-      assert.equal(values[0],'OK')
+      assert.equal(values[0],bothEmpty?'':'OK')
       return {status:result.status,pending,lookups,values,edits:await page.evaluate(()=>window.edits)}
     }
     const blanks=require('../src/blank-input')
@@ -161,7 +228,7 @@ async function run() {
     const skip=await exercise({mode:'objective'})
     assert.equal(skip.status,'subjective_skip')
     assert.equal(skip.lookups+skip.edits,0)
-    for(const [layout,expected] of [['short','Why?'],['split','Explain your opinion in English.'],['mixed','Where do you live?'],['private',null],['empty',null],['label',null],['wrapped','Explain the ending.'],['single','谁？'],['inline','请解释 光合作用 的含义：'],['reading','Another long prompt'],['numbers','Calculate 12 + 34 ='],['keyword','Explain your answer:'],['readonly','Why is this?'],['other',null],['boundary',null],['hiddenControl','Correct question?'],['table','Second?'],['flat','Second?'],['overflow',null],['foreign',null],['masked','Describe this.'],['noisy','What happened?'],['list','Second?']]){
+    for(const [layout,expected] of [['context','Context: A short statement. Question: Another long prompt'],['hiddenContext','Another long prompt'],['aria','What is your view?'],['stem','Explain why.'],['hint','What do you think?'],['short','Why?'],['split','Explain your opinion in English.'],['mixed','Where do you live?'],['private',null],['empty',null],['label',null],['wrapped','Explain the ending.'],['single','谁？'],['inline','请解释 光合作用 的含义：'],['reading','Another long prompt'],['numbers','Calculate 12 + 34 ='],['keyword','Explain your answer:'],['readonly','Why is this?'],['other',null],['boundary',null],['hiddenControl','Correct question?'],['table','Second?'],['flat','Second?'],['overflow',null],['foreign',null],['masked','Describe this.'],['noisy','What happened?'],['list','Second?']]){
       const sent=[]
       const resolveAI=require('../src/fallback').createFallback('demo-key-example123',async body=>{
         sent.push(JSON.parse(body.text).question)
@@ -172,6 +239,17 @@ async function run() {
       assert.equal(r.status,expected?'ready':'need_answer')
       assert.deepEqual(r.values,['OK',expected?'demo':''])
     }
+    const messages=[],seen=[]
+    const simulated=require('../src/fallback').createFallback('synthetic_example',async body=>{
+      seen.push(JSON.parse(body.text).question)
+      return {ok:true,answer:JSON.stringify({answer:seen.length===1?'Example':null})}
+    },line=>messages.push(line))
+    const partial=await exercise({bothEmpty:true,missing:true,resolveAI:simulated,prior:[{sco:'fixture',idx:2,prompt:'',at:'original'}]})
+    assert.deepEqual(seen,['Short prompt','Another long prompt'])
+    assert.equal(partial.status,'need_answer')
+    assert.equal(partial.edits,0)
+    assert.deepEqual(partial.pending,[{sco:'fixture',idx:2,prompt:'Another long prompt',at:'original'}])
+    assert.ok(messages.some(line=>line.includes('模型返回空答案')))
     const absent=await exercise({missing:true})
     assert.equal(absent.status,'need_answer')
     assert.equal(absent.edits,0)

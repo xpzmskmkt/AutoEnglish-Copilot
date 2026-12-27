@@ -332,7 +332,7 @@ ${require('./library-style')}
 <button data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"/></svg>设置</button>
 
 <button data-page="about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>关于</button>
-    <div id="ver">v1.0.3</div>
+    <div id="ver">v1.0.4</div>
   </nav>
   <main>
     <div class="top"><h1 id="title">学习概览</h1>
@@ -344,7 +344,7 @@ ${require('./library-style')}
       <button class="btn btn-danger" id="btnStop" hidden disabled>终止</button>
     </div>
         <div id="privacyNotice" hidden style="padding:12px;background:#eef5ff;color:#204368;border-radius:10px;margin-bottom:12px">
-          <b>本地数据与隐私</b>　新写入的配置、题库和学习记录在本机加密保存，不上传给维护者。运行日志仅在本次会话显示。浏览器资料和旧文件不在加密范围内。无遥测，不自动检查更新。登录和使用课程时会与课程平台通信。可选 AI 默认关闭，手动咨询或本轮信任 AI 时会将题干和选项发给所选服务商，并使用对应密钥认证，可能产生费用。
+          <b>本地数据与隐私</b>　新写入的配置、题库和学习记录在本机加密保存，不上传给维护者。运行日志仅在本次会话显示。浏览器资料和旧文件不在加密范围内。无遥测，不自动检查更新。登录和使用课程时会与课程平台通信。可选 AI 默认关闭，手动咨询或本轮信任 AI 时会将题干、明确关联的题目文字和选项发给所选服务商，并使用对应密钥认证，可能产生费用。
           <button class="linkish" id="privacyOK" disabled>我已了解</button>
         </div>
         <div id="resumeBox" hidden style="padding:12px;background:#fff4dc;border-radius:10px;margin-bottom:12px">
@@ -357,7 +357,7 @@ ${require('./library-style')}
       <div class="line"><span>新手引导　<span id="guideStep"></span></span><button id="guideSkip" class="linkish">跳过引导</button></div>
       <div aria-live="polite"><h2 id="guideTitle"></h2><p id="guideText"></p></div>
       <div id="guideLogin"></div>
-      <p class="hint" id="guideRisk">AI 默认关闭。启用自动答题辅助后，题干和选项可能发送至所选服务商并产生费用。目标低于 100% 时会主动选错部分单选题和判断题并提交。</p>
+      <p class="hint" id="guideRisk">AI 默认关闭。启用自动答题辅助后，题干、明确关联的题目文字和选项可能发送至所选服务商并产生费用。目标低于 100% 时会主动选错部分单选题和判断题并提交。</p>
       <div class="guideActions">
         <button class="linkish" id="guideGo"></button>
         <button class="linkish" id="guidePrev">上一步</button>
@@ -611,7 +611,7 @@ ${require('./library-style')}
         <p class="hint">按所选服务商加密汇总本目录各课程及历次密钥的用量。按返回的 Token 数量和参考单价估算，未精确计入折扣或缓存写入费，缺少用量的请求不计入金额。以官方账单为准。</p>
         <p class="hint"><span id="reserveHint"></span>失败仍占用预留额度。按北京时间零点重置。</p>
         <label class="switch"><input type="checkbox" id="trustDefault" autocomplete="off">默认信任 AI · <span id="trustService"></span></label>
-        <p class="hint">按课程和服务商分别记住选择。开始任务前可取消本轮信任。题库缺失、冲突或选项不匹配时，允许发送题干与选项并自动采用有效回答，可能答错或产生费用。</p>
+        <p class="hint">按课程和服务商分别记住选择。开始任务前可取消本轮信任。题库缺失、冲突或选项不匹配时，允许发送题干、明确关联的题目文字与选项并自动采用有效回答，可能答错或产生费用。</p>
         <label class="switch" style="vertical-align:middle;margin-right:8px"><input type="checkbox" id="flashOn" aria-describedby="manualHint" autocomplete="off">手动讲解</label>
         <span class="hint" id="manualHint" style="display:inline-block;vertical-align:middle;margin-top:14px">AI 给出答案和解析，由你决定是否采纳。不会自动提交。</span>
         <div id="flashPanel" hidden>
@@ -644,7 +644,7 @@ ${require('./library-style')}
       <p class="hint" id="targetNotice">100% 时不主动选错。仅本轮生效。</p>
       <label class="switch"><input type="checkbox" autocomplete="off" id="trustRun">本轮信任 AI</label>
       <div id="trustDetails" hidden>
-        <p>遇到缺失或不匹配时，以你的密钥向 <strong id="runService"></strong> 发送题干和选项，自动采用并随任务提交。答案可能有误。<span id="runReserve"></span>实际费用以账单为准。</p>
+        <p>遇到缺失或不匹配时，以你的密钥向 <strong id="runService"></strong> 发送题干、明确关联的题目文字和选项，自动采用并随任务提交。答案可能有误。<span id="runReserve"></span>实际费用以账单为准。</p>
         <label for="runKey">临时 API Key · 仅本轮使用，留空使用已保存密钥</label>
         <input type="password" autocomplete="new-password" id="runKey" maxlength="200" spellcheck="false">
       </div>
@@ -872,7 +872,7 @@ ${require('./library-style')}
       var kind = OK[it.status] ? 'ok' : (BAD[it.status] ? 'bad' : (ATTENTION[it.status] ? 'warn' : ''));
       tr.innerHTML = '<td class="idx">' + it.i + '</td>'
         + '<td><span class="badge2 ' + kind + '" title="' + esc(it.text || it.status) + '"><i></i>'
-        + esc(SHORT[it.status] || it.text || it.status) + '</span></td>'
+        + esc(it.reason && it.text || SHORT[it.status] || it.text || it.status) + '</span></td>'
         + '<td title="' + esc(it.name) + '">' + esc(it.name) + '</td>'
         + '<td class="num">' + (validScore ? it.acc + '%' : '—') + '</td>'
         + '<td class="num">' + (it.sec == null ? '—' : it.sec + 's') + '</td>';
@@ -1050,11 +1050,11 @@ ${require('./library-style')}
   var heatRequest = 0;
   function showDetail(key,cell,unit){
     activeCell=key;
-    var info=['U'+unit+' · '+cell.name,'状态：'+(SHORT[cell.state]||'未开始')];
-    if(cell.local) info.push('本地记录：'+(SHORT[cell.local]||cell.local));
+    var info=['U'+unit+' · '+cell.name,'状态：'+((cell.state===cell.local&&cell.diagnostic)||SHORT[cell.state]||'未开始')];
+    if(cell.local) info.push('本地记录：'+(cell.diagnostic||SHORT[cell.local]||cell.local));
     if(cell.acc!=null) info.push('正确率：'+cell.acc+'%');
     if(cell.lastScore!=null) info.push('历史正确率：'+cell.lastScore+'%（仅供排查）'+(cell.lastScoreAt?' · '+cell.lastScoreAt:''));
-    if(cell.day) info.push(cell.day+' 尝试 '+(cell.tries||0)+' 次');
+    if(cell.day) info.push(cell.day+' 普通尝试 '+(cell.tries||0)+' 次 · 技术故障 '+(cell.techTries||0)+' 次');
     if(cell.at) info.push('记录时间：'+String(cell.at));
     $('cellInfo').textContent=info.join('\\n');
     document.querySelectorAll('.hcell').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.key===key));});
@@ -1072,7 +1072,7 @@ ${require('./library-style')}
         row.className='hrow'; title.className='hl'; title.textContent='U'+u.unit; group.className='hcells';
         u.cells.forEach(function(cell,i){
           var key=u.unit+'-'+(cell.id||cell.idx||i+1),b=document.createElement('button');
-          var label=cell.name+'（'+(SHORT[cell.state]||'未开始')+'）';
+          var label=cell.name+'（'+((cell.state===cell.local&&cell.diagnostic)||SHORT[cell.state]||'未开始')+'）';
           b.className='hcell '+cell.state; b.dataset.key=key;
           b.title=label; b.setAttribute('aria-label',label);
           b.onclick=function(){showDetail(key,cell,u.unit);};

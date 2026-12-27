@@ -83,6 +83,15 @@ test('actual daily tally and retry persistence roll over together',t=>{
   catalog.markDone('a',{status:'error'},time)
   assert.equal(catalog.readDone().a.tries,1)
 })
+test('technical causes remain distinct from unanswered fields in summaries',t=>{
+  const {local}=setup(t)
+  const driver=local('driver')
+  const rows=[{status:'incomplete',reason:'media_load'},{status:'incomplete',reason:'picker'},{status:'launch_fail',reason:'loading'}]
+  const text=driver.summary(rows)
+  for(const pattern of [/媒体未就绪/,/选词后未写入/,/目录未就绪/])assert.match(text,pattern)
+  assert.doesNotMatch(text,/有空未填/)
+  assert.equal(driver.resultText({...rows[0],status:'platform_done'}),'平台已打勾')
+})
 test('manual refresh updates disk, item diagnostics and totals from same snapshot',async t=>{
   const {local,put}=setup(t)
   const catalog=local('catalog'),driver=local('driver'),cdp=local('cdp')

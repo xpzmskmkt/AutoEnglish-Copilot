@@ -116,6 +116,11 @@ async function run() {
     assert.equal(await js(lookup),true)
     await page.evaluate(()=>document.querySelector('iframe').contentDocument.querySelector('li').insertAdjacentHTML('afterend','<li>blue sky</li>'))
     assert.equal(await js(lookup),false)
+    await page.evaluate(()=>{
+      const doc=document.querySelector('iframe').contentDocument
+      doc.body.innerHTML='<div role="listbox"><div role="option"><span class="option-index">A.</span><b>blue</b> sky</div></div>'
+    })
+    assert.equal(await js(lookup),true)
     console.log('Offline Edge iframe, re-render, editor, readonly and preservation OK')
   } finally { await browser.close() }
 }

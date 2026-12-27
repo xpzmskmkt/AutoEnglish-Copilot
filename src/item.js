@@ -103,8 +103,8 @@ async function runItem(opts) {
         media:doc.querySelectorAll('audio,video').length,
         material:!!doc.querySelector('et-wordbank,et-aside')&&!!t.trim(),
         areas:${require('./mixed-forms').visibleFields}(doc).length,ch:doc.querySelectorAll('et-choice').length,
-        tof:doc.querySelectorAll('et-tof').length,bl:doc.querySelectorAll('span.blank').length,
-        eb:doc.querySelectorAll('et-blank').length,mt:doc.querySelectorAll('et-matching').length,
+        tof:doc.querySelectorAll('et-tof').length,bl:doc.querySelectorAll('span.blank:not(:has(textarea.blank))').length,
+        eb:doc.querySelectorAll('et-blank:not(:has(textarea.blank))').length,mt:doc.querySelectorAll('et-matching').length,
         sl:doc.querySelectorAll('et-select').length,tk:doc.querySelectorAll('et-talk').length,
         etTags:[...new Set([...doc.querySelectorAll('*')].map(e=>e.tagName).filter(t=>/^et-/i.test(t)))].join(',')};
     };
@@ -221,6 +221,7 @@ async function runItem(opts) {
         const parts=[];
         function visit(n){
           if(n.nodeType===3){parts.push(n.nodeValue);return}
+          if(n.nodeName==='BR'){parts.push(' ');return}
           if(n.nodeType!==1||n===inside||n.matches(controls)||hidden(n))return;
           for(const sub of n.childNodes)visit(sub);
         }
@@ -279,7 +280,7 @@ async function runItem(opts) {
           if(n.nodeType===3){words.unshift(n.nodeValue);continue}
           if(n.nodeType!==1||hidden(n)||n.matches('br,hr'))continue;
           if(!standalone(n)||n.matches('label')&&n.control&&n.control!==t)break;
-          if(n.matches('p,li,td,div,h3,h4')){
+          if(n.matches('p,li,td,th,div,h3,h4,h5,legend,dt,et-stem,et-question')){
             if(usable(clean(words.join(''))))break;
             const line=textOf(n);
             if(line)return line;
@@ -299,6 +300,16 @@ async function runItem(opts) {
           if(kk){key=clean(kk.textContent);break}
         }
         let before=Array.from(t.labels||[],n=>textOf(n,t)).find(Boolean)||'';
+        // Prefer a unique explicit label. Never collect neighbouring answers or hidden keys.
+        if(!before && t.hasAttribute('aria-labelledby')){
+          const ids=t.getAttribute('aria-labelledby').trim().split(/\\s+/)
+          const labels=ids.map(id=>d.getElementById(id))
+          if(labels.length<=4&&labels.every(n=>n&&standalone(n)&&!hidden(n)&&
+             !fields.some(other=>other!==t&&(other.getAttribute('aria-labelledby')||'').split(/\\s+/).includes(n.id)))){
+            const line=clean(labels.map(n=>rawText(n)).join(' '))
+            if(usable(line))before=line
+          }
+        }
         let child=t;
         for(let depth=0;!before&&depth<5&&child&&child!==d.body;depth++,child=child.parentElement){
           const parent=child.parentElement;
@@ -306,11 +317,22 @@ async function runItem(opts) {
           before=adjacent(child,t);
           if(fields.filter(f=>parent.contains(f)).length>1||foreign(parent))break;
         }
-        return {i:i+1,key,before,q:qs.length===fields.length?qs[i]:'',cur:t.value};
+        if(!before&&!qs.length){
+          const hint=[t.getAttribute('aria-label'),t.getAttribute('placeholder')].map(clean)
+            .find(v=>usable(v)&&(/[?？]$/.test(v)||/^(explain|describe|discuss|summarize|compare|简述|解释|描述)/i.test(v)))
+          if(hint)before=hint
+        }
+        // Only attach visible question text explicitly linked to this field.
+        const refs=(t.getAttribute('aria-describedby')||'').trim().split(/\\s+/).filter(Boolean)
+        const parts=refs.length<=3?refs.map(id=>d.getElementById(id)):[]
+        const context=parts.filter(n=>n&&n.matches('et-stem,.question-context,[data-question-context],.question-stem')&&
+          !hidden(n)&&standalone(n)&&!n.closest('.key,.answer,et-script,nav')&&
+          !n.querySelector('.key,.answer,[contenteditable],input,textarea,select')).map(n=>textOf(n)).filter(Boolean).join(' ')
+        return {i:i+1,key,before,context,q:qs.length===fields.length?qs[i]:'',cur:t.value};
       });
     })()`, 8000);
     const rows=await readQuestions();
-    const answers=new Map(), backupAnswers=new Map();
+    const answers=new Map(), backupAnswers=new Map(), materialMissing=new Set();
     const promptFor = row => row.before || row.q;
 
     let plan = mixed.prepare(rows, info.areas, r => {
@@ -339,7 +361,15 @@ async function runItem(opts) {
     if (plan.status === 'missing' && opts.resolveAI) {
       for (const row of plan.missing) {
         const prompt=promptFor(row);
-        const answer=await opts.resolveAI(prompt,[],true) || backupAnswers.get(row.i);
+        out('问答框 '+row.i+'/'+info.areas+' · '+(prompt?'题干 '+prompt.length+' 字符':'未提取到有效题干'))
+        const related=row.context&&prompt&&!prompt.includes(row.context)&&row.context.length+prompt.length<1100
+        const depends=/according to|based on|the (?:speaker|author|clip|video|dialogue|recording|passage|conversation)|听力|视频|根据.{0,6}材料/i.test(prompt)
+        if(depends&&!related){
+          materialMissing.add(row.i)
+          out('问答框 '+row.i+' 可能依赖原文或音视频，未找到关联文字材料')
+        }
+        const question=related?'Context: '+row.context+' Question: '+prompt:prompt
+        const answer=await opts.resolveAI(question,[],true) || backupAnswers.get(row.i);
         if(answer) answers.set(row.i,answer);
       }
       if(JSON.stringify(rows)!==JSON.stringify(await readQuestions())) return incompleteArea();
@@ -357,14 +387,18 @@ async function runItem(opts) {
         return incompleteArea();
       }
       for (const m of plan.missing) {
-        if (pend.some(x => x && x.sco === sco && x.idx === m.i)) continue;
+        const prior=pend.find(x=>x&&x.sco===sco&&x.idx===m.i)
+        if(prior){
+          if(!mixed.clean(prior.prompt)&&mixed.clean(promptFor(m)))prior.prompt=promptFor(m)
+          continue
+        }
         pend.push({ sco, name: nameStr, unit, section, idx:m.i, prompt:m.before || m.q, modelKey:m.key,
           at:new Date().toISOString().slice(0,19).replace('T',' ') });
       }
       fs.writeFileSync(file, JSON.stringify(pend,null,1));
       out('NEED_ANSWER 缺 ' + plan.missing.length + ' 个答案，已记入待补清单，未提交');
       await backToCat();
-      return {status:'need_answer', missing:plan.missing.length};
+      return {status:'need_answer', reason:plan.missing.some(m=>materialMissing.has(m.i))?'material':undefined, missing:plan.missing.length};
     }
     if (!expectedAreas.length) expectedAreas = plan.expected;
     if (!mixed.matches(expectedAreas, plan.expected)) return incompleteArea();
@@ -509,7 +543,7 @@ async function runItem(opts) {
   }
 
   // ---- 隐藏词库模式：<et-options><li>，顺序为「先点空，再点词」----
-  const bank = JSON.parse(await js(`(()=>{${FRAME}return JSON.stringify([...d.querySelectorAll('et-options li')].map((l,i)=>({txt:l.textContent.trim(),i:i})).filter(x=>x.txt))})()`, 12000) || '[]');
+  const bank = JSON.parse(await js(`(()=>{${FRAME}${blanks.picker}return JSON.stringify([...d.querySelectorAll('et-options li')].map((l,i)=>({txt:optionLabel(l),i:i})).filter(x=>x.txt))})()`, 12000) || '[]');
   if (bank.length) {
     out('BANK n=' + bank.length);
     const nb = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -518,7 +552,8 @@ async function runItem(opts) {
       let curv = bmeta[i - 1].cur;
       if (curv || !nb(key)) continue;
       if (bmeta[i - 1].editable) continue;
-      const hit = bank.find(b => nb(b.txt) === nb(key));
+      const hits = bank.filter(b => nb(b.txt) === nb(key));
+      const hit=hits.length===1?hits[0]:null;
       if (!hit) { out('BANK ' + i + ' NO_MATCH'); continue; }
 
         for (let a = 0; a < 4; a++) {
@@ -675,7 +710,7 @@ async function runItem(opts) {
       await c.cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await c.cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 }, 2000);
       await sleep(450);
-      const choices=await js(`(()=>{${FRAME}${blanks.picker}return menu?entries(menu).map(e=>e.textContent.trim()):[]})()`,8000)||[]
+      const choices=await js(`(()=>{${FRAME}${blanks.picker}return menu?entries(menu).map(optionLabel):[]})()`,8000)||[]
       if (!choices.length) {
         const fresh = await js(blanks.inspect(FRAME), 8000);
         const field = fresh?.[m.i - 1];
@@ -747,7 +782,7 @@ async function runItem(opts) {
         ${blanks.picker}
         const root=${bankPools.has(p.i)}?d.querySelector('et-options'):menu
         if(!root)return false
-        const texts=(${bankPools.has(p.i)}?[...root.querySelectorAll('li')]:entries(root)).map(e=>e.textContent.trim()).filter(Boolean)
+        const texts=(${bankPools.has(p.i)}?[...root.querySelectorAll('li')]:entries(root)).map(optionLabel).filter(Boolean)
         return JSON.stringify(texts)===${JSON.stringify(JSON.stringify(pools.get(p.i)))}
       })()`,5000)
     }
@@ -781,9 +816,10 @@ async function runItem(opts) {
           if(p.ai && !await aiChecksForPicker(p)){await backToCat();return {status:'manual'}}
           if(bankPools.has(p.i)){
             const clicked=await js(`(()=>{${FRAME}
+              ${blanks.picker}
               const groups=d.querySelectorAll('et-options');
               if(groups.length!==1)return false;
-              const hits=[...groups[0].querySelectorAll('li')].filter(li=>li.textContent.trim()===${JSON.stringify(p.opt)});
+              const hits=[...groups[0].querySelectorAll('li')].filter(li=>optionLabel(li)===${JSON.stringify(p.opt)});
               if(hits.length!==1)return false;
               hits[0].click();return true;
             })()`,8000)
@@ -800,13 +836,15 @@ async function runItem(opts) {
             now = await js(`(()=>{${BLANK_FRAME}return slots[${p.i - 1}]?.value() || ''})()`, 8000);
             if (now && now.toLowerCase() === String(p.opt).toLowerCase()) break;
           }
+          const refreshed=await js(blanks.inspect(FRAME),5000)
+          if(refreshed?.length!==bmeta.length||!refreshed[p.i-1]?.editable||refreshed[p.i-1].cur)break
           await typeBlank(p.i - 1, p.opt);
           now = await js(`(()=>{${BLANK_FRAME}return slots[${p.i - 1}]?.value() || ''})()`, 8000);
           if (now && now.toLowerCase() === String(p.opt).toLowerCase()) break;
         }
         await c.cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
         await c.cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, 2000);
-        if(p.ai&&now!==p.opt){await backToCat();return {status:'incomplete'}}
+        if(p.ai&&now!==p.opt){await backToCat();return {status:'incomplete',reason:'picker'}}
         const okFill = now && now.toLowerCase() === String(p.opt).toLowerCase() ? 'OK' : 'MISMATCH';
         out('FILL ' + p.i + ' ' + okFill);
       }
@@ -839,7 +877,7 @@ async function runItem(opts) {
       await sleep(1200);
     }
   }
-  if (incomplete > 0) { out('ABORT:incomplete (not submitting)'); await shot('incomplete'); await backToCat(); return { status: 'incomplete' }; }
+  if (incomplete > 0) { out('ABORT:incomplete (not submitting)'); await shot('incomplete'); await backToCat(); return { status: 'incomplete',reason:st.empty&&bank.length?'picker':undefined }; }
   const canSubmit = await js(`(()=>{${FRAME}return [...d.querySelectorAll('button')].some(x=>x.textContent.trim()==='Submit'&&x.offsetParent!==null)?'yes':'no'})()`, 8000);
   if (canSubmit !== 'yes') { out('NO_SUBMIT_BUTTON (locked) -> ' + settle + 's'); await sleep(settle * 1000); await backToCat(); return { status: 'no_submit' }; }
   // v1.8 自然停留：提交前在配置区间内随机停一段再 Submit（模拟真人作答时间）

@@ -59,9 +59,11 @@ async function load({ c, url, sco = '', sleep, log, clock = Date.now }) {
   for (let round = 0; round < 2; round++) {
     const start = clock()
     let previous, stable = 0
-    while (clock() - start < 15000) {
+    const timeout=sco?(round?35000:25000):15000
+    while (clock() - start < timeout) {
       const result = await c.js(expression(url, sco), 2500)
       reason = result?.reason || (result?.ready ? 'unstable' : 'no-response')
+      if(reason==='duplicate'||reason==='wrong-course')return {reason}
       if (result?.ready) {
         const key = JSON.stringify(result.rows || true)
         stable = key === previous ? stable + 1 : 1
@@ -71,6 +73,12 @@ async function load({ c, url, sco = '', sleep, log, clock = Date.now }) {
           // Navigation may destroy the execution context before the click returns.
           // Never issue another click in that case.
           const clicked = await c.js(expression(url, sco, true), 3000)
+          if(['loading','missing'].includes(clicked?.reason)){
+            reason=clicked.reason
+            stable=0
+            await sleep(500)
+            continue
+          }
           if (clicked?.reason) return {reason:clicked.reason}
           return { launched: true, uncertain: !clicked?.ready }
         }

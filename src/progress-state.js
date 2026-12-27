@@ -9,13 +9,28 @@ function recordDay(note) {
   return Number.isFinite(time) ? day(time) : null
 }
 
+function technical(note){
+  const status=note?.localStatus||note?.status
+  return status==='no_body'||status==='load_fail'||
+    (status==='launch_fail'&&['loading','no-response','unstable','incomplete','missing'].includes(note.reason))||
+    (status==='incomplete'&&/^media_/.test(note.reason||''))
+}
+// Old records only tell us the last cause. Reclassify that one attempt, not the history.
+function counters(note,today){
+  if(recordDay(note)!==today)return {tries:0,techTries:0}
+  const raw=Number(note.tries)
+  const n=Number.isSafeInteger(raw)&&raw>0?raw:0
+  if(note.techTries==null&&technical(note)&&n)return {tries:Math.min(n-1,2),techTries:1}
+  return {tries:n,techTries:Number.isSafeInteger(note.techTries)?note.techTries:0}
+}
 function nextAttempt(previous, note, now = Date.now()) {
   const today = day(now)
-  const prior = Number(previous?.tries)
-  const tries = recordDay(previous) === today && Number.isSafeInteger(prior) && prior > 0 ? prior : 0
-  const result = { ...note, at:new Date(now).toISOString(), day:today, tries:tries+(note.status === 'subjective_skip' ? 0 : 1) }
+  const {tries,techTries}=counters(previous,today)
+  const fault=technical(note)
+  const result = { ...note, at:new Date(now).toISOString(), day:today,
+    tries:tries+(fault||note.status==='subjective_skip'?0:1),techTries:techTries+Number(fault) }
   if(recordDay(previous)===today && (previous?.aiRetryUsed ||
-     (tries>=3 && note.trustedQA===true))) result.aiRetryUsed=true
+     (!fault && tries>=3 && note.trustedQA===true))) result.aiRetryUsed=true
   delete result.trustedQA
   const priorScore = previous?.acc ?? previous?.lastScore
   if (validScore(priorScore)) {
@@ -30,8 +45,10 @@ function skip(note, mode, now = Date.now(), trustedQA=false) {
   const status = note.localStatus || note.status
   if (status === 'subjective_skip' && mode !== 'both') return true
   if (recordDay(note) !== day(now)) return false
+  const {tries,techTries}=counters(note,day(now))
+  if(techTries>=3)return true
   if(status==='need_answer' && mode==='both' && trustedQA===true && !note.aiRetryUsed)return false
-  return ['manual','writing'].includes(status) || Number(note.tries) >= 3
+  return ['manual','writing'].includes(status) || tries >= 3
 }
 
 // Preserve local diagnostics while reflecting the most recent unambiguous snapshot.
@@ -86,4 +103,4 @@ function reconcile(rows, notes, classify) {
   }
   return updated
 }
-module.exports = { normalizeRows, day, recordDay, nextAttempt, skip, project, reconcile }
+module.exports = { counters, technical, normalizeRows, day, recordDay, nextAttempt, skip, project, reconcile }

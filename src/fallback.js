@@ -1,6 +1,6 @@
 'use strict'
 const abort = require('./abort')
-const { parseReply } = require('./validator')
+const { parseReply,checkReply } = require('./validator')
 
 // Scope credentials, negative results and duplicate suppression to one batch.
 function createFallback(key, ask = require('./flash').ask, report = () => {}, id) {
@@ -39,8 +39,8 @@ function createFallback(key, ask = require('./flash').ask, report = () => {}, id
         report(service.label+' '+reason+'，本轮停止请求，未解决的题目保留待处理。')
         return null
       }
-      const answer = parseReply(result.answer,options)
-      report(answer ? service.label+' 已返回可用候选答案' : service.label+' 未提供可用答案，保留待处理')
+      const {answer,reason} = checkReply(result.answer,options)
+      report(answer ? service.label+' 已返回可用候选答案' : service.label+' 未提供可用答案：'+reason+'，保留待处理')
       return answer
     })()
     cache.set(text,pending)

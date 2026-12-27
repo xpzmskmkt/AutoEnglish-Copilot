@@ -3,6 +3,12 @@
 
 [下载 Windows x64 便携版](https://github.com/xpzmskmkt/AutoEnglish-Copilot/releases/latest) · [使用指南](QUICKSTART.md) · [反馈问题](https://github.com/xpzmskmkt/AutoEnglish-Copilot/issues)
 
+## v1.0.4 更新
+
+- 改进 Unit 8 媒体识别，等待慢加载播放器，排除隐藏空播放器干扰。
+- 媒体和页面加载故障单独计数，与普通失败各有每日 3 次限额。保留已有进度。
+- 改进问答题、选词和关联材料识别，优化目录加载、重试提示与任务统计。
+
 ## v1.0.3 更新
 
 - 兼容旧版加密费用记录，修复日期格式导致的连续调用中断。AI 设置中心可按服务商调整每日预算。
@@ -11,7 +17,7 @@
 
 ## 开始使用
 
-1. 在发行页下载 `AutoEnglish-Copilot-v1.0.3-win64.zip`，完整解压到新的可写目录。无需安装 Node.js 或 Python。
+1. 在发行页下载 `AutoEnglish-Copilot-v1.0.4-win64.zip`，完整解压到新的可写目录。无需安装 Node.js 或 Python。
 2. 运行 `AutoEnglish.exe`。请保留同目录中的命令行和托盘程序。首次启动可以先查看引导和设置。
 3. 如需迁移旧数据，请先退出旧版，保留原目录，按[迁移说明](QUICKSTART.md)操作。关闭窗口后程序仍可能在托盘运行。
 
